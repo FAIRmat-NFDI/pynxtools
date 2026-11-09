@@ -852,15 +852,6 @@ class Entry(Object, basesections.Activity, EntryData):
         a_browser=dict(render_value="JsonValue"),
     )
 
-    def normalize(self, archive: EntryArchive, logger: BoundLogger) -> None:
-        # Skips Object/Measurement's super().normalize(): basesections v1
-        # Measurement.normalize() assumes `samples` holds CompositeSystemReference
-        # entries with a `.reference` quantity, but `samples` above embeds NeXus
-        # sample data directly and has no such quantity. Goes straight to
-        # Activity.normalize(), which Measurement.normalize() would call next.
-        # TODO: revisit once the schema moves to basesections v2.
-        basesections.Activity.normalize(self, archive, logger)
-
     def to_workflow(self) -> Workflow:
         """Include ``subentry`` (each a nested ``Measurement``) as sub-tasks.
 
@@ -873,6 +864,9 @@ class Entry(Object, basesections.Activity, EntryData):
         workflow = super().to_workflow()
         workflow.tasks = workflow.tasks + [sub.to_workflow() for sub in self.subentry]
         return workflow
+
+    def normalize(self, archive: EntryArchive, logger: BoundLogger) -> None:
+        super().normalize(archive, logger)
 
 
 # =============================================================================
