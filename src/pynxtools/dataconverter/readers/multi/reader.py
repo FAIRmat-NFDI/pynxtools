@@ -16,7 +16,10 @@ from typing import Any, ClassVar, Union
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
-from pynxtools.dataconverter.readers.parsers.probe import FileProbe
+from pynxtools.dataconverter.readers.parsers.probe import (
+    FileProbe,
+    longest_matching_suffix,
+)
 from pynxtools.dataconverter.readers.parsers.registry import (
     ParserRegistry,
     UnsupportedFileError,
@@ -32,21 +35,6 @@ from pynxtools.dataconverter.readers.utils import (
 from pynxtools.dataconverter.template import Template
 
 logger = logging.getLogger("pynxtools")
-
-
-def longest_matching_suffix(path: str, suffixes: list[str]) -> str | None:
-    """
-    Find the longest suffix in ``suffixes`` that the file name ends with.
-
-    Example: the file ``scan.mtex.h5`` ends with both ``.h5`` and
-    ``.mtex.h5``. The longer one, ``.mtex.h5``, is returned.
-
-    Upper and lower case are treated the same. If no suffix fits, the
-    result is ``None``.
-    """
-    name = os.path.basename(path).lower()
-    matching = [suffix for suffix in suffixes if name.endswith(suffix.lower())]
-    return max(matching, key=len, default=None)
 
 
 def fill_wildcard_data_indices(config_file_dict, key, value, dims):
@@ -335,8 +323,10 @@ class MultiFormatReader(BaseReader):
 
     1. **objects** — ``handle_objects(objects)`` is called first so in-memory
        data is available to all subsequent steps.
-    2. **files** — each input file is dispatched to the matching handler in
-       ``self.extensions`` (sorted by ``processing_order`` if set).
+    2. **files** — all input files are sorted by ``processing_order`` (if
+       set). Each file goes to the handler in ``self.extensions`` for its
+       longest matching suffix. A file without a handler is read by one of
+       the ``file_parsers`` (see ``parse_file``).
     3. **static data** — ``setup_template()`` returns a dict/Template of entries
        that do not originate from input files (reader metadata, hard-coded values).
     4. **config file** — if ``self.config_file`` is set, it is parsed into
@@ -350,6 +340,11 @@ class MultiFormatReader(BaseReader):
 
     Subclasses must set ``supported_nxdls`` and define ``self.extensions`` in
     ``__init__``.  All other hook methods are optional.
+
+    ``self.extensions`` and ``file_parsers`` work side by side while the
+    plugins move to file parsers. ``self.extensions`` keeps the handlers for
+    ELN files, config files and older readers. ``file_parsers`` read the data
+    files. Later, ``self.extensions`` is only needed for ELN and config files.
 
     Built-in handlers (register in ``self.extensions`` to activate):
 
@@ -391,6 +386,8 @@ class MultiFormatReader(BaseReader):
         self.config_dict: dict[str, Any] = {}
         self.eln_data: dict[str, Any] = {}
         self.parsed: dict[str, ParsedData] = {}
+        # All entries by name, before entries with the same name are combined.
+        self.entries_by_name: dict[str, list[ParsedData]] = {}
         # Instance-level dict — avoids shared mutable class attribute.
         # Subclasses override this in their own __init__.
         self.extensions: dict[str, Callable[[Any], dict]] = {}
@@ -541,7 +538,7 @@ class MultiFormatReader(BaseReader):
         Read one file with the right parser and keep its entries.
 
         The registry finds the parser that can read the file. The parser reads
-        it, and each entry it finds is stored in ``self.parsed``.
+        it, and each entry it finds is stored in ``self.entries_by_name``.
 
         If no parser can read the file, or the path is a folder or does not
         exist, an error is raised. With ``strict=False`` the file is skipped
@@ -554,7 +551,6 @@ class MultiFormatReader(BaseReader):
             OSError: The file does not exist or is a folder.
             NotImplementedError: The file only holds metadata for other
                 files, which is not supported yet.
-            ValueError: Another file already gave an entry with this name.
         """
         # Find the parser. A missing file or a folder fails here, too.
         try:
@@ -578,14 +574,29 @@ class MultiFormatReader(BaseReader):
         except Exception as error:
             error.add_note(f"{parser_class.__name__} failed to read {file_path}.")
             raise
-        # Keep the entries. Two files must not give the same entry name.
+        # Keep the entries. Entries with the same name are combined later.
         for name, entry in parser.data.items():
-            if name in self.parsed:
-                raise ValueError(
-                    f"The entry name {name!r} of {file_path} is already used by "
-                    f"{self.parsed[name].source}."
-                )
-            self.parsed[name] = entry
+            self.entries_by_name.setdefault(name, []).append(entry)
+
+    def combine_entries(self, name: str, entries: list[ParsedData]) -> ParsedData:
+        """
+        Combine entries with the same name that come from different files.
+
+        By default this is an error, because only the reader knows how to
+        combine them. A reader can override this method, for example to put
+        the scans of several files into one entry.
+
+        Example: a.txt and b.txt both give an entry "entry_1". The default
+        raises a ValueError that names both files.
+
+        Raises:
+            ValueError: Always, unless a reader overrides this method.
+        """
+        files = ", ".join(str(entry.source) for entry in entries)
+        raise ValueError(
+            f"The entry name {name!r} is given by more than one file: {files}. "
+            "The reader has to override combine_entries to combine them."
+        )
 
     def read(
         self,
@@ -623,6 +634,7 @@ class MultiFormatReader(BaseReader):
         registry = ParserRegistry(self.file_parsers) if self.file_parsers else None
         strict = self.kwargs.get("strict", True)
         self.parsed = {}
+        self.entries_by_name = {}
 
         for file_path in sorted(file_paths or [], key=get_processing_order):
             # A handler in self.extensions comes first, as before.
@@ -640,6 +652,13 @@ class MultiFormatReader(BaseReader):
                 logger.warning(f"File {file_path} does not exist, ignoring entry.")
                 continue
             template.update(handlers[suffix](file_path))
+
+        # Entries with the same name from different files are combined.
+        for name, entries in self.entries_by_name.items():
+            if len(entries) == 1:
+                self.parsed[name] = entries[0]
+            else:
+                self.parsed[name] = self.combine_entries(name, entries)
 
         # 3. Static data not derived from input files.
         template.update(self.setup_template())

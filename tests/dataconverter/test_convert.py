@@ -259,3 +259,32 @@ def test_params_file():
     (dirpath / "testdata.nxs").unlink()
 
     assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "option, expected",
+    [
+        pytest.param([], None, id="not-given"),
+        pytest.param(["--strict"], True, id="strict"),
+        pytest.param(["--no-strict"], False, id="no-strict"),
+    ],
+)
+def test_strict_option_is_passed_to_the_reader(monkeypatch, option, expected):
+    """
+    ``--strict`` and ``--no-strict`` reach the reader as ``strict``. Without
+    the option, ``strict`` is not passed at all, because not every reader
+    accepts it.
+    """
+    passed = {}
+    monkeypatch.setattr(
+        "pynxtools.dataconverter.cli._convert",
+        lambda *args, **kwargs: passed.update(kwargs),
+    )
+
+    result = CliRunner().invoke(
+        run, ["--reader", "example", "--nxdl", "NXtest", *option]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert passed.get("strict", None) == expected
+    assert ("strict" in passed) == (expected is not None)

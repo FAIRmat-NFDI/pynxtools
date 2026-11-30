@@ -56,6 +56,13 @@ class ImageParser(HeaderParser):
     header = "IMAGE"
 
 
+class TableParser(HeaderParser):
+    """Reads ``.csv`` files that start with ``TABLE``."""
+
+    supported_file_extensions = (".csv",)
+    header = "TABLE"
+
+
 class AnotherSpectrumParser(HeaderParser):
     """Also reads files that start with ``SPECTRUM``, to cause a clash."""
 
@@ -193,6 +200,30 @@ def test_parser_is_picked_for_each_file(tmp_path, files, expected):
 
 
 @pytest.mark.parametrize(
+    "processing_order, expected",
+    [
+        pytest.param([".txt", ".csv"], ["entry_1", "entry_2"], id="txt-first"),
+        pytest.param([".csv", ".txt"], ["entry_2", "entry_1"], id="csv-first"),
+    ],
+)
+def test_processing_order_applies_to_parser_files(tmp_path, processing_order, expected):
+    """
+    ``processing_order`` also sets the order of the files that file parsers
+    read. The order shows in the order of the entries.
+    """
+    paths = make_files(
+        tmp_path,
+        [("b.csv", ["TABLE", "entry_2"]), ("a.txt", ["SPECTRUM", "entry_1"])],
+    )
+
+    reader = reader_with(SpectrumParser, TableParser)
+    reader.processing_order = processing_order
+    reader.read(template=Template(), file_paths=paths)
+
+    assert list(reader.parsed) == expected
+
+
+@pytest.mark.parametrize(
     "parsers, files, strict, error, message",
     [
         pytest.param(
@@ -224,7 +255,7 @@ def test_parser_is_picked_for_each_file(tmp_path, files, expected):
             [("a.txt", ["SPECTRUM", "entry_1"]), ("b.txt", ["IMAGE", "entry_1"])],
             True,
             ValueError,
-            "already used by .*a.txt",
+            "more than one file: .*a.txt, .*b.txt",
             id="same-entry-name",
         ),
         pytest.param(
@@ -293,6 +324,32 @@ def test_file_that_cannot_be_read_is_skipped_when_not_strict(
 
     assert reader.parsed == {}
     assert "Ignoring file" in pynx_caplog.text
+
+
+def test_reader_can_combine_entries_with_the_same_name(tmp_path):
+    """
+    A reader can override ``combine_entries`` to join entries that have the
+    same name, instead of getting an error.
+    """
+    paths = make_files(
+        tmp_path,
+        [("a.txt", ["SPECTRUM", "entry_1"]), ("b.txt", ["IMAGE", "entry_1"])],
+    )
+
+    class CombiningReader(MultiFormatReader):
+        supported_nxdls = ["NXtest"]
+        file_parsers = [SpectrumParser, ImageParser]
+
+        def combine_entries(self, name, entries):
+            """Make one entry that lists the format of every file."""
+            formats = [entry.metadata["format"] for entry in entries]
+            return ParsedData(metadata={"format": formats})
+
+    reader = CombiningReader()
+    reader.read(template=Template(), file_paths=paths)
+
+    assert list(reader.parsed) == ["entry_1"]
+    assert reader.parsed["entry_1"].metadata["format"] == ["SPECTRUM", "IMAGE"]
 
 
 @pytest.mark.parametrize(

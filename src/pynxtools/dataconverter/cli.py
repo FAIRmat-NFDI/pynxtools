@@ -170,6 +170,13 @@ def list_keys(file_path: str, output: str = None):
     help="Fail conversion and don't create an output file if the validation fails.",
 )
 @click.option(
+    "--strict/--no-strict",
+    default=None,
+    help="What to do with an input file that the reader cannot read. "
+    "--strict (the default of readers with file parsers) stops with an error. "
+    "--no-strict skips the file with a warning, e.g. for a folder with extra files.",
+)
+@click.option(
     "--skip-verify",
     is_flag=True,
     default=False,
@@ -206,6 +213,7 @@ def run(
     config_file: str,
     fail: bool,
     mapping: str | None,
+    strict: bool | None = None,
     **kwargs,
 ):
     """Convert input files to a NeXus HDF5 file."""
@@ -232,6 +240,10 @@ def run(
 
     if config_file:
         kwargs["config_file"] = config_file
+
+    # Only pass strict on when it is given, since not every reader accepts it.
+    if strict is not None:
+        kwargs["strict"] = strict
 
     file_list = []
     for file in files:

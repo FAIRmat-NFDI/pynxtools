@@ -19,7 +19,10 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser, MatchResult
-from pynxtools.dataconverter.readers.parsers.probe import FileProbe
+from pynxtools.dataconverter.readers.parsers.probe import (
+    FileProbe,
+    longest_matching_suffix,
+)
 from pynxtools.dataconverter.readers.parsers.versioning import VersionTuple
 
 
@@ -74,14 +77,8 @@ def _most_specific(
     """The parsers in ``parsers`` whose matching extension is the longest."""
 
     def matched_length(parser: type[FileParser]) -> int:
-        return max(
-            (
-                len(ext)
-                for ext in parser.supported_file_extensions
-                if probe.has_suffix(ext)
-            ),
-            default=0,
-        )
+        suffix = longest_matching_suffix(probe.path, parser.supported_file_extensions)
+        return len(suffix or "")
 
     if not parsers:
         return []
