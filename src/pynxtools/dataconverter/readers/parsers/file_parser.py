@@ -153,6 +153,24 @@ class FileParser(ABC):
         """What the last ``parse`` call read, keyed by a name the parser chooses."""
         return self._data
 
+    def add_metadata_to(self, entries: dict[str, ParsedData]) -> None:
+        """
+        Add the metadata of the parsed file to the entries of a main file.
+
+        Example: a results file holds ``quantification = C 50%``. After this
+        call, every entry in ``entries`` has that key and value.
+
+        By default, the metadata of all entries of this parser is copied into
+        every entry. A plugin can change that, for example to add metadata
+        only to the entries with a matching name.
+
+        Only parsers with ``compatible_primary`` use this. The reader calls
+        it once for each main file that it matches (see ``accepts_primary``).
+        """
+        for entry in entries.values():
+            for own_entry in self.data.values():
+                entry.metadata.update(own_entry.metadata)
+
     @classmethod
     def detect_version(cls, probe: FileProbe) -> VersionTuple | str | None:
         """
