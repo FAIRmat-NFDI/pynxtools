@@ -11,9 +11,16 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from typing import Any, Union
+from typing import Any, ClassVar, Union
 
 from pynxtools.dataconverter.readers.base.reader import BaseReader
+from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+from pynxtools.dataconverter.readers.parsers.probe import FileProbe
+from pynxtools.dataconverter.readers.parsers.registry import (
+    ParserRegistry,
+    UnsupportedFileError,
+)
 from pynxtools.dataconverter.readers.utils import (
     is_boolean,
     is_integer,
@@ -25,6 +32,21 @@ from pynxtools.dataconverter.readers.utils import (
 from pynxtools.dataconverter.template import Template
 
 logger = logging.getLogger("pynxtools")
+
+
+def longest_matching_suffix(path: str, suffixes: list[str]) -> str | None:
+    """
+    Find the longest suffix in ``suffixes`` that the file name ends with.
+
+    Example: the file ``scan.mtex.h5`` ends with both ``.h5`` and
+    ``.mtex.h5``. The longer one, ``.mtex.h5``, is returned.
+
+    Upper and lower case are treated the same. If no suffix fits, the
+    result is ``None``.
+    """
+    name = os.path.basename(path).lower()
+    matching = [suffix for suffix in suffixes if name.endswith(suffix.lower())]
+    return max(matching, key=len, default=None)
 
 
 def fill_wildcard_data_indices(config_file_dict, key, value, dims):
@@ -346,6 +368,8 @@ class MultiFormatReader(BaseReader):
 
     # Whitelist for the NXDLs that the reader supports and can process
     supported_nxdls: list[str] = []
+    # File parsers for the files that have no handler in self.extensions.
+    file_parsers: ClassVar[list[type[FileParser]]] = []
     # Type annotation only — each instance gets its own dict in __init__.
     extensions: dict[str, Callable[[Any], dict]]
     kwargs: dict[str, Any] | None = None
@@ -366,6 +390,7 @@ class MultiFormatReader(BaseReader):
         self.config_file = config_file
         self.config_dict: dict[str, Any] = {}
         self.eln_data: dict[str, Any] = {}
+        self.parsed: dict[str, ParsedData] = {}
         # Instance-level dict — avoids shared mutable class attribute.
         # Subclasses override this in their own __init__.
         self.extensions: dict[str, Callable[[Any], dict]] = {}
@@ -509,6 +534,59 @@ class MultiFormatReader(BaseReader):
         """
         return None
 
+    def parse_file(
+        self, registry: ParserRegistry, file_path: str, strict: bool = True
+    ) -> None:
+        """
+        Read one file with the right parser and keep its entries.
+
+        The registry finds the parser that can read the file. The parser reads
+        it, and each entry it finds is stored in ``self.parsed``.
+
+        If no parser can read the file, or the path is a folder or does not
+        exist, an error is raised. With ``strict=False`` the file is skipped
+        with a warning instead. If two parsers can read the same file, that
+        is always an error, because the plugin has to decide.
+
+        Raises:
+            UnsupportedFileError: No parser can read the file.
+            AmbiguousFormatError: Two or more parsers can read the file.
+            OSError: The file does not exist or is a folder.
+            NotImplementedError: The file only holds metadata for other
+                files, which is not supported yet.
+            ValueError: Another file already gave an entry with this name.
+        """
+        # Find the parser. A missing file or a folder fails here, too.
+        try:
+            probe = FileProbe.from_path(file_path)
+            parser_class = registry.identify(probe)
+        except (UnsupportedFileError, OSError) as error:
+            if strict:
+                raise
+            logger.warning(f"{error} Ignoring file {file_path}.")
+            return
+        # Metadata files are linked to their main files in a later step.
+        if parser_class.role == "metadata":
+            raise NotImplementedError(
+                f"{parser_class.__name__} only adds metadata to other files, "
+                f"which MultiFormatReader does not support yet: {file_path}."
+            )
+        # Read the file. If it fails, add the file name to the error.
+        parser = parser_class()
+        try:
+            parser.parse(probe)
+        except Exception as error:
+            error.add_note(f"{parser_class.__name__} failed to read {file_path}.")
+            raise
+        # Keep the entries. Two files must not give the same entry name.
+        for name, entry in parser.data.items():
+            if name in self.parsed:
+                raise ValueError(
+                    f"The entry name {name!r} of {file_path} is already used by "
+                    f"{self.parsed[name].source}."
+                )
+            self.parsed[name] = entry
+
     def read(
         self,
         template: dict = None,
@@ -536,14 +614,24 @@ class MultiFormatReader(BaseReader):
         processing_order = self.lower_case_processing_order
 
         def get_processing_order(path: str) -> tuple[int, str | int]:
-            ext = os.path.splitext(path)[1].lower()
-            if ext not in processing_order:
-                return (1, ext)
-            return (0, processing_order.index(ext))
+            suffix = longest_matching_suffix(path, processing_order)
+            if suffix is None:
+                return (1, os.path.splitext(path)[1].lower())
+            return (0, processing_order.index(suffix))
+
+        # Readers that declare file_parsers get a registry to find them.
+        registry = ParserRegistry(self.file_parsers) if self.file_parsers else None
+        strict = self.kwargs.get("strict", True)
+        self.parsed = {}
 
         for file_path in sorted(file_paths or [], key=get_processing_order):
-            extension = os.path.splitext(file_path)[1].lower()
-            if extension not in handlers:
+            # A handler in self.extensions comes first, as before.
+            suffix = longest_matching_suffix(file_path, list(handlers))
+            # No handler: let the parsers read the file.
+            if suffix is None and registry is not None:
+                self.parse_file(registry, file_path, strict)
+                continue
+            if suffix is None:
                 logger.warning(
                     f"File {file_path} has an unsupported extension, ignoring file."
                 )
@@ -551,7 +639,7 @@ class MultiFormatReader(BaseReader):
             if not os.path.exists(file_path):
                 logger.warning(f"File {file_path} does not exist, ignoring entry.")
                 continue
-            template.update(handlers[extension](file_path))
+            template.update(handlers[suffix](file_path))
 
         # 3. Static data not derived from input files.
         template.update(self.setup_template())
