@@ -224,12 +224,12 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
 
 
 @pytest.mark.parametrize(
-    "parsers, files, strict, error, message",
+    "parsers, files, skip_unsupported, error, message",
     [
         pytest.param(
             [SpectrumParser, ImageParser],
             [("notes.txt", ["NOTES", "entry_1"])],
-            True,
+            False,
             UnsupportedFileError,
             "SpectrumParser",
             id="no-parser-accepts",
@@ -237,7 +237,7 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         pytest.param(
             [SpectrumParser, AnotherSpectrumParser],
             [("a.txt", ["SPECTRUM", "entry_1"])],
-            True,
+            False,
             AmbiguousFormatError,
             "AnotherSpectrumParser",
             id="two-parsers-accept",
@@ -245,15 +245,15 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         pytest.param(
             [SpectrumParser, AnotherSpectrumParser],
             [("a.txt", ["SPECTRUM", "entry_1"])],
-            False,
+            True,
             AmbiguousFormatError,
             "AnotherSpectrumParser",
-            id="two-parsers-accept-not-strict",
+            id="two-parsers-accept-skip-unsupported",
         ),
         pytest.param(
             [SpectrumParser, ImageParser],
             [("a.txt", ["SPECTRUM", "entry_1"]), ("b.txt", ["IMAGE", "entry_1"])],
-            True,
+            False,
             ValueError,
             "more than one file: .*a.txt, .*b.txt",
             id="same-entry-name",
@@ -261,7 +261,7 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         pytest.param(
             [SpectrumParser, ResultsParser],
             [("results.txt", ["RESULTS", "entry_1"])],
-            True,
+            False,
             NotImplementedError,
             "ResultsParser",
             id="metadata-parser",
@@ -269,7 +269,7 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         pytest.param(
             [SpectrumParser, ImageParser],
             [("missing.txt", MISSING)],
-            True,
+            False,
             FileNotFoundError,
             "missing.txt",
             id="missing-file",
@@ -277,7 +277,7 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         pytest.param(
             [SpectrumParser, ImageParser],
             [("folder.txt", FOLDER)],
-            True,
+            False,
             OSError,
             "folder.txt",
             id="directory",
@@ -285,7 +285,7 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         pytest.param(
             [BrokenParser],
             [("broken.txt", ["BROKEN", "entry_1"])],
-            True,
+            False,
             ValueError,
             "ends too early",
             id="parser-fails",
@@ -293,13 +293,15 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
     ],
 )
 def test_file_that_cannot_be_read_raises_and_names_the_file(
-    tmp_path, parsers, files, strict, error, message
+    tmp_path, parsers, files, skip_unsupported, error, message
 ):
     """A file that cannot be read gives a clear error that names the file."""
     paths = make_files(tmp_path, files)
 
     with pytest.raises(error, match=message) as raised:
-        reader_with(*parsers).read(template=Template(), file_paths=paths, strict=strict)
+        reader_with(*parsers).read(
+            template=Template(), file_paths=paths, skip_unsupported=skip_unsupported
+        )
 
     explanation = " ".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
     assert os.path.basename(paths[-1]) in explanation
@@ -313,14 +315,17 @@ def test_file_that_cannot_be_read_raises_and_names_the_file(
         pytest.param([("folder.txt", FOLDER)], id="directory"),
     ],
 )
-def test_file_that_cannot_be_read_is_skipped_when_not_strict(
+def test_file_that_cannot_be_read_is_skipped_with_skip_unsupported(
     tmp_path, pynx_caplog, files
 ):
-    """With ``strict=False``, a file that cannot be read is skipped with a warning."""
+    """
+    With ``skip_unsupported=True``, a file that cannot be read is skipped with
+    a warning.
+    """
     paths = make_files(tmp_path, files)
 
     reader = reader_with(SpectrumParser, ImageParser)
-    reader.read(template=Template(), file_paths=paths, strict=False)
+    reader.read(template=Template(), file_paths=paths, skip_unsupported=True)
 
     assert reader.parsed == {}
     assert "Ignoring file" in pynx_caplog.text

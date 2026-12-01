@@ -532,7 +532,7 @@ class MultiFormatReader(BaseReader):
         return None
 
     def parse_file(
-        self, registry: ParserRegistry, file_path: str, strict: bool = True
+        self, registry: ParserRegistry, file_path: str, skip_unsupported: bool = False
     ) -> None:
         """
         Read one file with the right parser and keep its entries.
@@ -541,9 +541,9 @@ class MultiFormatReader(BaseReader):
         it, and each entry it finds is stored in ``self.entries_by_name``.
 
         If no parser can read the file, or the path is a folder or does not
-        exist, an error is raised. With ``strict=False`` the file is skipped
-        with a warning instead. If two parsers can read the same file, that
-        is always an error, because the plugin has to decide.
+        exist, an error is raised. With ``skip_unsupported=True`` the file is
+        skipped with a warning instead. If two parsers can read the same file,
+        that is always an error, because the plugin has to decide.
 
         Raises:
             UnsupportedFileError: No parser can read the file.
@@ -557,7 +557,7 @@ class MultiFormatReader(BaseReader):
             probe = FileProbe.from_path(file_path)
             parser_class = registry.identify(probe)
         except (UnsupportedFileError, OSError) as error:
-            if strict:
+            if not skip_unsupported:
                 raise
             logger.warning(f"{error} Ignoring file {file_path}.")
             return
@@ -632,7 +632,7 @@ class MultiFormatReader(BaseReader):
 
         # Readers that declare file_parsers get a registry to find them.
         registry = ParserRegistry(self.file_parsers) if self.file_parsers else None
-        strict = self.kwargs.get("strict", True)
+        skip_unsupported = self.kwargs.get("skip_unsupported", False)
         self.parsed = {}
         self.entries_by_name = {}
 
@@ -641,7 +641,7 @@ class MultiFormatReader(BaseReader):
             suffix = longest_matching_suffix(file_path, list(handlers))
             # No handler: let the parsers read the file.
             if suffix is None and registry is not None:
-                self.parse_file(registry, file_path, strict)
+                self.parse_file(registry, file_path, skip_unsupported)
                 continue
             if suffix is None:
                 logger.warning(

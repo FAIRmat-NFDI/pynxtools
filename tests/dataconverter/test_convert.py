@@ -265,15 +265,13 @@ def test_params_file():
     "option, expected",
     [
         pytest.param([], None, id="not-given"),
-        pytest.param(["--strict"], True, id="strict"),
-        pytest.param(["--no-strict"], False, id="no-strict"),
+        pytest.param(["--skip-unsupported"], True, id="skip-unsupported"),
     ],
 )
-def test_strict_option_is_passed_to_the_reader(monkeypatch, option, expected):
+def test_skip_unsupported_option_is_passed_to_the_reader(monkeypatch, option, expected):
     """
-    ``--strict`` and ``--no-strict`` reach the reader as ``strict``. Without
-    the option, ``strict`` is not passed at all, because not every reader
-    accepts it.
+    ``--skip-unsupported`` reaches the reader as ``skip_unsupported=True``.
+    Without the option, nothing is passed, because not every reader accepts it.
     """
     passed = {}
     monkeypatch.setattr(
@@ -286,5 +284,4 @@ def test_strict_option_is_passed_to_the_reader(monkeypatch, option, expected):
     )
 
     assert result.exit_code == 0, result.output
-    assert passed.get("strict", None) == expected
-    assert ("strict" in passed) == (expected is not None)
+    assert passed.get("skip_unsupported") == expected
