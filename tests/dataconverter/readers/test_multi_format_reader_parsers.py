@@ -519,3 +519,165 @@ def test_reader_without_parsers_uses_extensions(
 
     assert reader.handled == expected
     assert ("unsupported extension" in pynx_caplog.text) == warns
+
+
+# Config file
+
+
+def with_default_config(parser, config):
+    """
+    Make a new parser that works like ``parser``, but has a default config.
+
+    Example: ``with_default_config(SpectrumParser, "spectrum.json")`` gives a
+    parser that reads spectrum files and uses ``spectrum.json`` by default.
+    The original ``SpectrumParser`` stays unchanged.
+    """
+    return type(parser.__name__, (parser,), {"default_config": config})
+
+
+def config_reader(*parsers, reader_config=None):
+    """
+    Make a test reader that uses the given parsers.
+
+    ``reader_config`` is the default config of the reader. A ``.json`` input
+    file is taken as a config file from the user.
+    """
+    reader = reader_with(*parsers)
+    type(reader).default_config = reader_config
+    reader.extensions = {".json": reader.set_config_file}
+    return reader
+
+
+@pytest.mark.parametrize(
+    "user_config, parser_has_config, reader_has_config, expected",
+    [
+        pytest.param("-c", True, True, "user.json", id="user-config-with-c"),
+        pytest.param("input", True, True, "user.json", id="user-config-as-input"),
+        pytest.param(None, True, True, "parser.json", id="parser-default"),
+        pytest.param(None, False, True, "reader.json", id="reader-default"),
+        pytest.param("twice", True, True, "user.json", id="same-user-config-twice"),
+    ],
+)
+def test_config_file_is_chosen_in_order(
+    tmp_path, pynx_caplog, user_config, parser_has_config, reader_has_config, expected
+):
+    """
+    The reader picks the config file in this order:
+
+    1. the config file of the user, given with --config or as an input file;
+    2. the default config of the parser that read the main file;
+    3. the default config of the reader.
+    """
+    for name in ("user.json", "parser.json", "reader.json"):
+        (tmp_path / name).write_text("{}")
+    spectrum_parser = SpectrumParser
+    if parser_has_config:
+        spectrum_parser = with_default_config(SpectrumParser, tmp_path / "parser.json")
+
+    reader_config = tmp_path / "reader.json" if reader_has_config else None
+    reader = config_reader(spectrum_parser, reader_config=reader_config)
+
+    # Two main files read by the same parser need the same default config.
+    paths = make_files(
+        tmp_path,
+        [("a.txt", ["SPECTRUM", "entry_1"]), ("b.txt", ["SPECTRUM", "entry_2"])],
+    )
+    options = {}
+    if user_config in ("-c", "twice"):
+        options["config_file"] = str(tmp_path / "user.json")
+    if user_config == "input":
+        paths += (str(tmp_path / "user.json"),)
+    if user_config == "twice":
+        # The same file, written differently, as an input file.
+        paths += (str(tmp_path / "." / "user.json"),)
+    reader.read(template=Template(), file_paths=paths, **options)
+
+    assert os.path.basename(str(reader.config_file)) == expected
+    assert f"Using the config file {tmp_path / expected}" in pynx_caplog.text
+
+
+@pytest.mark.parametrize(
+    "user_config, expected",
+    [
+        pytest.param(None, None, id="no-config"),
+        pytest.param("-c", "user.json", id="config-with-c"),
+        pytest.param("input", "user.json", id="config-as-input"),
+    ],
+)
+def test_reader_without_default_configs_works_as_before(
+    tmp_path, user_config, expected
+):
+    """
+    A reader whose parsers have no default config keeps its config file, as
+    before. All plugins work like this today.
+
+    Example: the user gives ``user.json`` with -c. The reader uses it, and
+    without it the reader has no config file.
+    """
+    (tmp_path / "user.json").write_text("{}")
+    reader = config_reader(SpectrumParser)
+    paths = make_files(tmp_path, [("a.txt", ["SPECTRUM", "entry_1"])])
+    options = {}
+    if user_config == "-c":
+        options["config_file"] = str(tmp_path / "user.json")
+    if user_config == "input":
+        paths += (str(tmp_path / "user.json"),)
+    reader.read(template=Template(), file_paths=paths, **options)
+
+    if expected is None:
+        assert reader.config_file is None
+    else:
+        assert os.path.basename(str(reader.config_file)) == expected
+
+
+@pytest.mark.parametrize(
+    "case, error, message",
+    [
+        pytest.param(
+            "two-user-configs",
+            ValueError,
+            "More than one config file was given: .*user.json, .*other.json",
+            id="two-user-configs",
+        ),
+        pytest.param(
+            "different-parser-defaults",
+            ValueError,
+            "different default config files: .*spectrum.json for .*a.txt; "
+            ".*image.json for .*b.txt",
+            id="different-parser-defaults",
+        ),
+        pytest.param(
+            "missing-default",
+            FileNotFoundError,
+            "missing.json of SpectrumParser does not exist",
+            id="missing-default",
+        ),
+    ],
+)
+def test_config_file_that_cannot_be_chosen_raises(tmp_path, case, error, message):
+    """
+    If the reader cannot choose a config file, it stops with an error that
+    names the files. This happens when:
+
+    - the user gives two config files;
+    - two main files need different default configs, and the user gives none;
+    - the default config does not exist.
+    """
+    for name in ("user.json", "other.json", "spectrum.json", "image.json"):
+        (tmp_path / name).write_text("{}")
+    spectrum_config = "missing.json" if case == "missing-default" else "spectrum.json"
+    reader = config_reader(
+        with_default_config(SpectrumParser, tmp_path / spectrum_config),
+        with_default_config(ImageParser, tmp_path / "image.json"),
+    )
+    files = [("a.txt", ["SPECTRUM", "entry_1"])]
+    if case == "different-parser-defaults":
+        files.append(("b.txt", ["IMAGE", "entry_2"]))
+    paths = make_files(tmp_path, files)
+    options = {}
+    if case == "two-user-configs":
+        options["config_file"] = str(tmp_path / "user.json")
+        paths += (str(tmp_path / "other.json"),)
+
+    with pytest.raises(error, match=message):
+        reader.read(template=Template(), file_paths=paths, **options)

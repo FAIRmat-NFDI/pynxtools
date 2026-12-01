@@ -307,6 +307,24 @@ def test_a_metadata_parser_must_name_its_primary_parsers():
         type("OrphanMetadataParser", (ToyParser,), {"role": "metadata"})
 
 
+def test_a_metadata_parser_cannot_have_a_default_config(tmp_path):
+    """
+    A metadata parser with a default config raises a TypeError when the parser
+    is defined. The config file is chosen by the parser of the main file, so
+    the default config of a metadata parser would never be used.
+    """
+    with pytest.raises(TypeError, match="cannot have a default_config"):
+        type(
+            "ConfigMetadataParser",
+            (ToyParser,),
+            {
+                "role": "metadata",
+                "compatible_primary": (ToyParser,),
+                "default_config": tmp_path / "results.json",
+            },
+        )
+
+
 def test_a_file_of_another_format_is_rejected_for_its_format(tmp_path):
     """A file of another format is rejected before its version is read."""
 

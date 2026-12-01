@@ -188,6 +188,28 @@ class SpectrumReader(MultiFormatReader):
         return ParsedData(data=data, metadata=metadata)
 ```
 
+### Choosing the config file
+
+After all files are read, the reader chooses the config file. The first of these wins:
+
+1. the config file you give, with `-c` or as a `.json` input file;
+2. the `default_config` of the parser that read the main files;
+3. the `default_config` of the reader.
+
+The reader logs which config file it uses. If you give two config files, or your main files need different default configs, the conversion stops with an error. Then give one config file with `-c`.
+
+A plugin sets the default config with `importlib.resources`, so that it also works when the plugin is installed as a package:
+
+```python
+from importlib.resources import files
+
+
+class SpectrumTextParser(FileParser):
+    default_config = files("pynxtools_spectrum") / "config" / "spectrum.json"
+```
+
+Only parsers of main files can have a default config. A metadata parser with one raises an error.
+
 ## Related pages
 
 - [How-tos > pynxtools > Write a file parser for your plugin](../../how-tos/pynxtools/write-a-file-parser.md)
