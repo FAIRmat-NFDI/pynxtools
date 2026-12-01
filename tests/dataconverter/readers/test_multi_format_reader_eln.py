@@ -1,0 +1,221 @@
+# SPDX-FileCopyrightText: The pynxtools Authors
+#
+# This file is part of pynxtools.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+"""
+Tests for how the MultiFormatReader reads ELN files.
+
+An ELN file is a yaml file where the user writes extra information,
+e.g. the sample name. The config file uses "@eln" to take a value from it.
+"""
+
+import json
+
+import pytest
+
+from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader
+from pynxtools.dataconverter.template import Template
+
+
+class ElnReader(MultiFormatReader):
+    """A small reader for the tests: .yaml files are ELN files, .json files are configs."""
+
+    supported_nxdls = ["*"]
+
+    def __init__(self):
+        super().__init__()
+        self.extensions = {
+            ".yaml": self.handle_eln_file,
+            ".json": self.set_config_file,
+        }
+
+
+def write_eln(tmp_path, name, text):
+    """Write the text into a file in tmp_path and return the file path."""
+    path = tmp_path / name
+    path.write_text(text)
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "eln_text, key, path, expected",
+    [
+        pytest.param(
+            "title: A", "/ENTRY[entry_1]/title", "", "A", id="value-for-all-entries"
+        ),
+        pytest.param(
+            "title: A\nENTRY[entry_1]:\n  title: B",
+            "/ENTRY[entry_1]/title",
+            "",
+            "B",
+            id="value-for-one-entry-comes-first",
+        ),
+        pytest.param(
+            "ENTRY[entry_2]:\n  title: B",
+            "/ENTRY[entry_1]/title",
+            "",
+            None,
+            id="value-for-another-entry-is-not-used",
+        ),
+        pytest.param(
+            "sample:\n  name: Si",
+            "/ENTRY[entry_1]/SAMPLE[sample]/name",
+            "/ENTRY/sample/name",
+            "Si",
+            id="path-is-used",
+        ),
+        pytest.param(
+            "sample:\n  name: Si",
+            "/ENTRY[entry_1]/SAMPLE[sample]/name",
+            "/ENTRY[entry]/sample/name",
+            "Si",
+            id="path-with-entry-name",
+        ),
+        pytest.param("title: A", "/ENTRY[entry_1]/notes", "", None, id="no-value"),
+    ],
+)
+def test_eln_value_is_found_for_an_entry(tmp_path, eln_text, key, path, expected):
+    """@eln looks for the value of this entry first, then for the value of all entries.
+
+    Example: for "/ENTRY[entry_1]/title" it tries "/ENTRY[entry_1]/title" first,
+    then "/ENTRY/title". A value for another entry, e.g. "/ENTRY[entry_2]/title",
+    is never used.
+    """
+    reader = ElnReader()
+    reader.handle_eln_file(write_eln(tmp_path, "eln.yaml", eln_text))
+
+    assert reader.get_eln_data(key, path) == expected
+
+
+@pytest.mark.parametrize(
+    "eln_text, key, expected",
+    [
+        pytest.param(
+            "start_time: 2024-05-01T10:00:00+00:00",
+            "/ENTRY/start_time",
+            "2024-05-01T10:00:00+00:00",
+            id="date-and-time-become-text",
+        ),
+        pytest.param(
+            "date: 2024-05-01", "/ENTRY/date", "2024-05-01", id="date-becomes-text"
+        ),
+        pytest.param(
+            "temperature:\n  value: 300\n  unit: K",
+            "/ENTRY/temperature/@units",
+            "K",
+            id="unit-becomes-units-attribute",
+        ),
+        pytest.param(
+            "user:\n  name: Ada", "/ENTRY/USER[user]/name", "Ada", id="convert-dict"
+        ),
+        pytest.param(
+            "column_names: [a, b]", "/ENTRY/column_names", None, id="ignored-key"
+        ),
+    ],
+)
+def test_eln_values_are_cleaned(tmp_path, eln_text, key, expected):
+    """The values in the ELN file are cleaned before they are used.
+
+    - A date becomes text, e.g. "2024-05-01".
+    - "unit: K" becomes the attribute "@units".
+    - CONVERT_DICT renames a key, e.g. "user" becomes "USER[user]".
+    - Keys in ELN_IGNORE_KEYS are skipped, e.g. options for a file parser.
+    """
+
+    class CleaningReader(ElnReader):
+        CONVERT_DICT = {"user": "USER[user]"}
+        ELN_IGNORE_KEYS = ["column_names"]
+
+    reader = CleaningReader()
+    reader.handle_eln_file(write_eln(tmp_path, "eln.yaml", eln_text))
+
+    assert reader.eln_data.get(key) == expected
+
+
+@pytest.mark.parametrize(
+    "first, second, expected",
+    [
+        pytest.param(
+            "title: A",
+            "notes: B",
+            {"/ENTRY/title": "A", "/ENTRY/notes": "B"},
+            id="different-keys-are-merged",
+        ),
+        pytest.param(
+            "title: A", "title: A", {"/ENTRY/title": "A"}, id="same-value-twice"
+        ),
+        pytest.param("title: A", "title: B", None, id="different-values-raise"),
+    ],
+)
+def test_several_eln_files(tmp_path, first, second, expected):
+    """Several ELN files are merged into one.
+
+    The same value in two files is fine. Two different values for the same
+    key raise an error that names both files, because we cannot know which
+    value is right.
+    """
+    reader = ElnReader()
+    first_path = write_eln(tmp_path, "first.yaml", first)
+    second_path = write_eln(tmp_path, "second.yaml", second)
+    reader.handle_eln_file(first_path)
+
+    # expected is None when the two files do not fit together.
+    if expected is None:
+        with pytest.raises(ValueError, match="first.yaml and .*second.yaml"):
+            reader.handle_eln_file(second_path)
+        return
+
+    reader.handle_eln_file(second_path)
+    assert reader.eln_data == expected
+    assert list(reader.eln_raw) == [first_path, second_path]
+
+
+def test_eln_post_process_runs_once_after_all_eln_files(tmp_path):
+    """A plugin can change the ELN data with eln_post_process.
+
+    The hook runs once, after all ELN files are read, so it sees the values
+    of all files. What it returns is used to fill the template.
+    """
+    # Remember what the hook was called with.
+    calls = []
+
+    class PostProcessReader(ElnReader):
+        def eln_post_process(self, eln_data):
+            calls.append(dict(eln_data))
+            # Add a value that is not in any ELN file.
+            return {**eln_data, "/ENTRY/notes": "added by the plugin"}
+
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps({"/ENTRY/title": "@eln", "/ENTRY/notes": "@eln:/ENTRY/notes"})
+    )
+    paths = (
+        write_eln(tmp_path, "a.yaml", "title: A"),
+        write_eln(tmp_path, "b.yaml", "user: Ada"),
+        str(config),
+    )
+
+    template = PostProcessReader().read(template=Template(), file_paths=paths)
+
+    assert calls == [{"/ENTRY/title": "A", "/ENTRY/user": "Ada"}]
+    assert template["/ENTRY[entry]/title"] == "A"
+    assert template["/ENTRY[entry]/notes"] == "added by the plugin"
+
+
+def test_a_second_read_starts_without_eln_data(tmp_path):
+    """Using the same reader twice does not mix the ELN files.
+
+    Without a fresh start, the title "A" from the first run and "B" from the
+    second run would clash and raise an error.
+    """
+    reader = ElnReader()
+    reader.read(
+        template=Template(), file_paths=(write_eln(tmp_path, "a.yaml", "title: A"),)
+    )
+    reader.read(
+        template=Template(), file_paths=(write_eln(tmp_path, "b.yaml", "title: B"),)
+    )
+
+    assert reader.eln_data == {"/ENTRY/title": "B"}

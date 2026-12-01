@@ -106,6 +106,35 @@ These methods must return a dictionary. One possibility is to return a dictionar
 
 Note that for several input formats, standardized parser functions already exist within the `MultiFormatReader`. For example, YAML files can be parsed using the `pynxtools.dataconverter.readers.utils.parse_yml` function.
 
+## ELN files
+
+An ELN file is a YAML file where users add information that is not in the measurement files, such as the sample name or the user. To read ELN files, register `handle_eln_file` for `.yaml` and `.yml` in `self.extensions`. The config file then takes the values with `@eln`.
+
+`handle_eln_file` reads every ELN file the same way:
+
+- The values are good for every entry. A key `title` in the ELN file becomes `/ENTRY/title`.
+- A section `ENTRY[<name>]:` holds values for that one entry only. For example, `ENTRY[entry_1]: {title: My title}` becomes `/ENTRY[entry_1]/title`.
+- Dates become text, for example `2024-05-01T10:00:00+00:00`.
+- A key `unit` becomes the `@units` attribute of its value.
+- The class attributes `CONVERT_DICT` and `REPLACE_NESTED` rename keys, for example `{"user": "USER[user]"}`.
+- Keys listed in the class attribute `ELN_IGNORE_KEYS` are skipped. Use this for settings that are not NeXus data, such as options for a file parser.
+- Several ELN files are merged. If two files give different values for the same key, the conversion stops with a `ValueError` that names both files.
+- The ELN files as they are, before any of these changes, are kept in `self.eln_raw`, by file path.
+
+`get_eln_data` then finds the value for an `@eln` token. It looks for the path after `@eln:`, or for the config key if there is no path. It tries the value for this entry first, then the value for all entries. For example, for `/ENTRY[entry_1]/title` it first looks for `/ENTRY[entry_1]/title` and then for `/ENTRY/title`.
+
+To change the ELN data in your plugin, override `eln_post_process`. It is called once, after all files are read, and gets all ELN values. This example adds the list of atom types from a chemical formula:
+
+```python
+class MyDataReader(MultiFormatReader):
+    def eln_post_process(self, eln_data):
+        """Add the atom types of the sample, e.g. "Si, O" for "SiO2"."""
+        formula = eln_data.get("/ENTRY/sample/chemical_formula")
+        if formula:
+            eln_data["/ENTRY/sample/atom_types"] = ", ".join(atom_types(formula))
+        return eln_data
+```
+
 ## Setting default values in the template
 
 ```python title="multi/reader.py"
@@ -228,7 +257,7 @@ By default, the MultiFormatReader supports the following special prefixes:
 
 - `@attrs`: To get metadata from the read-in experiment file(s). You need to implement the `get_attr` method in the reader.
 - `@data`: To get measurement data from the read-in experiment file(s). You need to implement the `get_data` method in the reader.
-- `@eln`: To get metadata from additional ELN files. You need to implement the `get_eln_data` method in the reader.
+- `@eln`: To get metadata from additional ELN files. The default `get_eln_data` method reads the values that `handle_eln_file` stored (see [ELN files](#eln-files)).
 - `@link`: To implement a link between two entities in the NeXus file. By default, the link callback returns a dict of the form {"link": value.replace("/entry/", f"/{self.entry_name}/")}, i.e., a generic `/entry/` get replaced by the actual `entry_name`.
 
 The distinction between data and metadata is somewhat arbitrary here. The reason to have both of these prefixes is to have different methods to access different parts of the read-in data. For example, `@attrs` may just access key-value pairs of a read-in dictionary, whereas `@data` can handle different object types, e.g. xarrays. The implementation in the reader decides how to distinguish data and metadata and what each of the callbacks shall do.

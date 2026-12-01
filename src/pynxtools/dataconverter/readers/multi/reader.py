@@ -7,6 +7,7 @@
 """MultiFormatReader: base class for file-format-dispatching NeXus readers."""
 
 import ast
+import datetime
 import logging
 import os
 import re
@@ -15,6 +16,8 @@ from importlib.resources import as_file
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, ClassVar, Union
+
+import yaml
 
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
@@ -28,11 +31,12 @@ from pynxtools.dataconverter.readers.parsers.registry import (
     UnsupportedFileError,
 )
 from pynxtools.dataconverter.readers.utils import (
+    FlattenSettings,
+    flatten_and_replace,
     is_boolean,
     is_integer,
     is_number,
     parse_flatten_json,
-    parse_yml,
     to_bool,
 )
 from pynxtools.dataconverter.template import Template
@@ -351,8 +355,8 @@ class MultiFormatReader(BaseReader):
 
     Built-in handlers (register in ``self.extensions`` to activate):
 
-    * ``handle_eln_file`` — parses YAML/JSON ELN files via ``parse_yml``;
-      respects ``CONVERT_DICT`` and ``REPLACE_NESTED`` class attributes.
+    * ``handle_eln_file`` — reads ELN yaml files into ``self.eln_data``;
+      respects ``CONVERT_DICT``, ``REPLACE_NESTED`` and ``ELN_IGNORE_KEYS``.
     * ``set_config_file`` — stores the path of a JSON config file.
 
     Built-in callbacks (override to customize):
@@ -382,6 +386,8 @@ class MultiFormatReader(BaseReader):
     # Override in subclasses to control how handle_eln_file maps keys.
     CONVERT_DICT: dict[str, str] = {}
     REPLACE_NESTED: dict[str, str] = {}
+    # Keys in the ELN file that are not NeXus data, e.g. options for a file parser.
+    ELN_IGNORE_KEYS: ClassVar[list[str]] = []
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """
@@ -422,6 +428,10 @@ class MultiFormatReader(BaseReader):
         self.user_config_files: list[str | Path] = []
         self.config_dict: dict[str, Any] = {}
         self.eln_data: dict[str, Any] = {}
+        # The ELN files as they are, by file path, e.g. for file parser options.
+        self.eln_raw: dict[str, dict[str, Any]] = {}
+        # Which ELN file gave each key, to name the files in error messages.
+        self.eln_files_by_key: dict[str, str] = {}
         self.parsed: dict[str, ParsedData] = {}
         # All entries by name, before entries with the same name are combined.
         self.entries_by_name: dict[str, list[ParsedData]] = {}
@@ -450,21 +460,65 @@ class MultiFormatReader(BaseReader):
 
     def handle_eln_file(self, file_path: str) -> dict[str, Any]:
         """
-        Parse a YAML/JSON ELN file into ``self.eln_data``.
+        Read an ELN file into ``self.eln_data``.
 
-        Uses ``parse_yml`` with the class-level ``CONVERT_DICT`` and
-        ``REPLACE_NESTED`` mappings.  The result is available to ``get_eln_data``
-        automatically.  Subclasses may override this method or simply set
-        ``CONVERT_DICT`` / ``REPLACE_NESTED`` at class level.
+        The values are good for every entry: a key ``title`` in the file
+        becomes ``/ENTRY/title``. A section ``ENTRY[my_entry]:`` in the file
+        gives values for that one entry only, e.g. ``/ENTRY[my_entry]/title``.
+
+        Dates become text, e.g. ``2024-05-01T10:00:00+00:00``. Keys in
+        ``ELN_IGNORE_KEYS`` are skipped. ``CONVERT_DICT`` and ``REPLACE_NESTED``
+        rename keys, as before.
+
+        Several ELN files are merged. If two files give different values for
+        the same key, a ValueError is raised.
         """
-        entry_name = self.get_entry_names()[0]
-        self.eln_data = parse_yml(
-            file_path,
-            convert_dict=dict(self.CONVERT_DICT),
-            replace_nested=dict(self.REPLACE_NESTED),
-            parent_key=f"/ENTRY[{entry_name}]",
+        # An empty ELN file gives None, so use an empty dict instead.
+        with open(file_path, encoding="utf-8") as file:
+            raw = yaml.safe_load(file) or {}
+        self.eln_raw[file_path] = raw
+
+        # Turn the nested yaml into flat keys, e.g. {"sample": {"name": "Si"}}
+        # becomes {"/ENTRY/sample/name": "Si"}. "unit" becomes "@units".
+        flat = flatten_and_replace(
+            FlattenSettings(
+                dic=raw,
+                convert_dict={**self.CONVERT_DICT, "unit": "@units"},
+                replace_nested=dict(self.REPLACE_NESTED),
+                parent_key="/ENTRY",
+                ignore_keys=list(self.ELN_IGNORE_KEYS),
+            )
         )
+        for key, value in flat.items():
+            # "/ENTRY/ENTRY[my_entry]/title" becomes "/ENTRY[my_entry]/title".
+            key = re.sub(r"^/ENTRY/(ENTRY\[[^\]]+\])", r"/\1", key)
+            # A date (or date and time) becomes text, e.g. "2024-05-01".
+            if isinstance(value, datetime.date):
+                value = value.isoformat()
+            # The same key from an earlier ELN file must have the same value.
+            if key in self.eln_data and self.eln_data[key] != value:
+                raise ValueError(
+                    f"The ELN files {self.eln_files_by_key[key]} and {file_path} "
+                    f"give different values for {key}."
+                )
+            self.eln_data[key] = value
+            self.eln_files_by_key[key] = file_path
         return {}
+
+    def eln_post_process(self, eln_data: dict[str, Any]) -> dict[str, Any]:
+        """
+        Change the ELN data after all ELN files are read.
+
+        Override this for changes that only one plugin needs, e.g. turn a
+        chemical formula into a list of atom types. By default nothing changes.
+
+        Args:
+            eln_data: The ELN data of all ELN files, as in ``self.eln_data``.
+
+        Returns:
+            The changed ELN data.
+        """
+        return eln_data
 
     def set_config_file(self, file_path: str) -> dict[str, Any]:
         """
@@ -633,15 +687,22 @@ class MultiFormatReader(BaseReader):
 
     def get_eln_data(self, key: str, path: str) -> Any:
         """
-        Return ELN metadata for the ``@eln`` config token.
+        Return the ELN value for an ``@eln`` token in the config file.
 
-        By default reads from ``self.eln_data`` populated by ``handle_eln_file``.
-        Uses ``path`` when provided (i.e. ``@eln:some/path``), otherwise falls
-        back to ``key`` (i.e. bare ``@eln``).  Return ``None`` if not found.
+        Looks up ``path`` (from ``@eln:path``), or ``key`` if there is no path.
+        First it tries the value for this entry, then the value for all entries.
+        For example, ``/ENTRY[entry_1]/title`` first looks for
+        ``/ENTRY[entry_1]/title`` and then for ``/ENTRY/title``.
+
+        Returns None if the ELN files have no value for it.
         """
         if not self.eln_data:
             return None
-        return self.eln_data.get(path or key)
+        lookup = path or key
+        if lookup in self.eln_data:
+            return self.eln_data[lookup]
+        # The value for all entries: "/ENTRY[entry_1]/title" -> "/ENTRY/title".
+        return self.eln_data.get(re.sub(r"^/ENTRY\[[^\]]+\]", "/ENTRY", lookup))
 
     def get_data_dims(self, key: str, path: str) -> list[str]:
         """
@@ -856,6 +917,9 @@ class MultiFormatReader(BaseReader):
         skip_unsupported = self.kwargs.get("skip_unsupported", False)
         self.parsed = {}
         self.entries_by_name = {}
+        self.eln_data = {}
+        self.eln_raw = {}
+        self.eln_files_by_key = {}
         parsed_files = []
 
         for file_path in sorted(file_paths or [], key=get_processing_order):
@@ -876,6 +940,10 @@ class MultiFormatReader(BaseReader):
                 logger.warning(f"File {file_path} does not exist, ignoring entry.")
                 continue
             template.update(handlers[suffix](file_path))
+
+        # When all files are read, let the plugin change the ELN data.
+        if self.eln_data:
+            self.eln_data = self.eln_post_process(self.eln_data)
 
         # When all files are read, add the metadata files to their main files.
         self.add_metadata(parsed_files, skip_unsupported)
