@@ -248,3 +248,80 @@ def test_a_second_read_starts_without_eln_data(tmp_path):
     )
 
     assert reader.eln_data == {"/ENTRY/title": "B"}
+
+
+# A real NeXus key: an NXbeam group (BEAM) in NXinstrument, and its field.
+BEAM_WAVELENGTH = (
+    "/ENTRY[entry_1]/INSTRUMENT[instrument]/BEAM[beam_incident]/incident_wavelength"
+)
+
+
+@pytest.mark.parametrize(
+    "eln_text, key, path, expected",
+    [
+        pytest.param(
+            "instrument:\n  beam_incident:\n    incident_wavelength: 532",
+            BEAM_WAVELENGTH,
+            "",
+            532,
+            id="same-instance-names",
+        ),
+        pytest.param(
+            "instrument:\n  name: A\nENTRY[entry_1]:\n  instrument:\n    name: B",
+            "/ENTRY[entry_1]/INSTRUMENT[instrument]/name",
+            "",
+            "B",
+            id="value-for-this-entry-comes-first",
+        ),
+        pytest.param(
+            "instrument:\n  beam_incident:\n    incident_wavelength:\n"
+            "      value: 532\n      unit: nm",
+            f"{BEAM_WAVELENGTH}/@units",
+            "",
+            "nm",
+            id="units-attribute",
+        ),
+        pytest.param(
+            "instrument:\n  beam_scattered:\n    incident_wavelength: 532",
+            BEAM_WAVELENGTH,
+            "",
+            None,
+            id="other-instance-name",
+        ),
+        pytest.param(
+            "instrument:\n  beam_incident:\n    incident_wavelength: 532",
+            BEAM_WAVELENGTH,
+            "/ENTRY/INSTRUMENT[instrument]/beam_incident/incident_wavelength",
+            None,
+            id="path-is-not-guessed",
+        ),
+    ],
+)
+def test_bare_eln_finds_value_by_instance_names(
+    tmp_path, eln_text, key, path, expected
+):
+    """A bare @eln also finds a value when the ELN file uses only instance names.
+
+    Example: the ELN file has
+    "instrument: {beam_incident: {incident_wavelength: 532}}". The config key
+    "/ENTRY[entry_1]/INSTRUMENT[instrument]/BEAM[beam_incident]/incident_wavelength"
+    has the same instance names (instrument, beam_incident, incident_wavelength),
+    so it finds 532. A path from "@eln:path" is used as it is, without guessing.
+    """
+    reader = ElnReader()
+    reader.handle_eln_file(write_eln(tmp_path, "eln.yaml", eln_text))
+
+    assert reader.get_eln_data(key, path) == expected
+
+
+def test_two_eln_values_with_the_same_instance_names_raise(tmp_path):
+    """Two ELN keys with the same instance names raise an error, because both fit."""
+    eln_text = (
+        "instrument:\n  beam_incident:\n    incident_wavelength: 1\n"
+        "INSTRUMENT[instrument]:\n  beam_incident:\n    incident_wavelength: 2"
+    )
+    reader = ElnReader()
+    reader.handle_eln_file(write_eln(tmp_path, "eln.yaml", eln_text))
+
+    with pytest.raises(ValueError, match="More than one ELN value fits"):
+        reader.get_eln_data(BEAM_WAVELENGTH, "")
