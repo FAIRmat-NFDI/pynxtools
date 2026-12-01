@@ -24,7 +24,7 @@
       
       
       <link rel="icon" href="../../assets/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -32,10 +32,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -728,6 +728,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../../how-tos/pynxtools/write-a-file-parser.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a file parser for your plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-tos/pynxtools/declare-file-format-versions.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declare which file-format versions a parser supports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../how-tos/pynxtools/restructure-data-inside-hdf5-nexus-files.html" class="md-nav__link">
         
   
@@ -1296,6 +1352,34 @@
     
   
     The MultiFormatReader as a reader superclass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="file-parsers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    File parsers
   
 
     
@@ -1898,8 +1982,8 @@
 
 <h1 id="using-compression-with-hdf5">Using compression with HDF5<a class="headerlink" href="#using-compression-with-hdf5" title="Permanent link">&para;</a></h1>
 <h2 id="approach">Approach<a class="headerlink" href="#approach" title="Permanent link">&para;</a></h2>
-<p>Data compression covers methods to effectively reduce the size of a dataset or portions of it. Lossless and lossy methods are distinguished. Given that <code>pynxtools</code> writes its content to HDF5 files, we have decided to use compression filters that the HDF5 library provides. Using compression or not in <code>pynxtools</code> is optional. The user can decide at the individual dataset level. To preserve the original data, we decided to only support lossless compression algorithms. We also decided to not compress strings and scalar datasets.</p>
-<p>Specifically, we use the build-in <a href="https://support.hdfgroup.org/documentation/hdf5-docs/hdf5_topics/UsingCompressionInHDF5.html"><code>deflate</code> compression filter</a> due to its wide support across the most frequently used programming languages. Users should be aware that using <code>deflate</code> instead of more modern algorithms has the trade-off that there is as of now no efficient multi-threaded implementation of this compression filter within the HDF5 library. Therefore, compression can take a substantial amount of the total execution time within the <code>dataconverter</code> HDF5 file writing part.</p>
+<p>Data compression covers methods to effectively reduce the size of a dataset or portions of it. Lossless and lossy methods are distinguished. Given that <code>pynxtools</code> writes its content to HDF5 files, we have decided to use compression filters that the HDF5 library provides. Using compression or not in <code>pynxtools</code> is optional. The user can decide at the individual dataset level. To preserve the original data, we decided to only support lossless compression algorithms. By default, we also do not compress scalar datasets, including single strings. Arrays of strings are compressed.</p>
+<p>Specifically, we use the built-in <a href="https://support.hdfgroup.org/documentation/hdf5-docs/hdf5_topics/UsingCompressionInHDF5.html"><code>deflate</code> compression filter</a> due to its wide support across the most frequently used programming languages. Users should be aware that using <code>deflate</code> instead of more modern algorithms has the trade-off that there is as of now no efficient multi-threaded implementation of this compression filter within the HDF5 library. Therefore, compression can take a substantial amount of the total execution time within the <code>dataconverter</code> HDF5 file writing part.</p>
 <h2 id="how-to-use-compression">How to use compression<a class="headerlink" href="#how-to-use-compression" title="Permanent link">&para;</a></h2>
 <p>Developers of plugins for <code>pynxtools</code> instruct the writing of data by adding variables such as numpy arrays or xarrays like</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>array = np.zeros((1000,), np.float64)
@@ -1915,8 +1999,41 @@
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>}
 </code></pre></div>
 <p>Wrapping the <code>array</code> here into a dictionary instructs the <code>dataconverter</code> to store a lossless compressed version of the same dataset.
-The dictionary has one mandatory keyword <code>compress</code>. An additional, optional keyword <code>strength</code> exists which can be used to overwrite the
-default compression strength to trade-off processing time with file size reduction at the granularity of an individual dataset.</p>
+The dictionary has one mandatory keyword, <code>compress</code>, and these optional keywords:</p>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Values</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>filter</code></td>
+<td><code>"gzip"</code> or <code>"blosc"</code></td>
+<td><code>"gzip"</code></td>
+</tr>
+<tr>
+<td><code>strength</code></td>
+<td>Integer from 0 (no compression) to 9 (strongest)</td>
+<td>9</td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>strength</code> to trade off processing time against file size. It applies to both filters.
+The default of 9 gives the smallest files, which reduces long-term storage in research data management systems such as NOMAD, but needs more CPU time. For <code>blosc</code>, a <code>strength</code> of 5 or 6 is a good compromise.</p>
+<p>These settings apply to each dataset individually. You can use different filters and strengths in the same file:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>template["/ENTRY[entry1]/small_array"] = {
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  "compress": small_array,
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>}
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>template["/ENTRY[entry1]/image_stack"] = {
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  "compress": image_stack,
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>  "filter": "blosc",
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>  "strength": 5,
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>}
+</code></pre></div>
+<p>The <code>dataconverter</code> logs which filters it uses in the file. See <a href="#judicious-choices-when-using-custom-compression-filters">Judicious choices when using custom compression filters</a> before you use <code>blosc</code>.</p>
 <p>Using compression internally forces the HDF5 library to use a different, so-called chunked data storage layout.
 A chunked data layout can be understood as an internal splitting of the dataset into chunks, pieces that get compressed individually;
 typically one after another.</p>
@@ -2071,10 +2188,10 @@ which <code>H5Web</code> and <code>h5py</code> perform automatically.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../../assets/_markdown_exec_pyodide.js"></script>
       
