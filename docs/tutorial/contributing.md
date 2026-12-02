@@ -39,7 +39,7 @@ Unlike NOMAD, `develop` only receives squash merges. Nothing is merged back from
 | Feature development and bug fixes | `develop` |
 | PR review and integration | `develop` |
 | Selecting fixes for a patch release | `release/vX.Y.Z` |
-| Version bump for a release | `develop` |
+| Version bump for a release | `release/vX.Y.Z` |
 | Published release history | `main` |
 
 Each pair of branches uses one merge method:
@@ -51,7 +51,7 @@ Each pair of branches uses one merge method:
 | `release/vX.Y.Z` | `main` | Merge commit |
 
 Squash merges give one commit per PR on `develop`, so a patch release can pick a change as a single commit.
-Because every change lands on `develop` first, `main` only contains changes that are also on `develop`.
+Because every change lands on `develop` first, `main` only contains changes that are also on `develop`, plus version bumps in `CITATION.cff`.
 A major or minor release relies on this rule: it replaces the content of `main` with the content of `develop` (see [Release workflow](#release-workflow)).
 
 The `Check if source is release/*` workflow
@@ -322,22 +322,18 @@ There are two kinds of release:
 - **Major or minor release** (`vX.Y.0`): contains everything on `develop`. The release branch is created from `develop`.
 - **Patch release** (`vX.Y.Z`, `Z` > 0): contains only selected fixes. The release branch is created from `main`, which holds the last release, so unreleased work on `develop` stays out.
 
-Both kinds of release follow the same steps. Only step 2 differs.
+Both kinds of release follow the same steps. Only step 1 differs.
 
-1. Bump the version on `develop`. Open a PR into `develop` that sets `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`), and squash-merge it.
-   The publish workflow fails if the version in `CITATION.cff` differs from the tag.
-   `CITATION.cff` on `develop` always names the last release, also after a patch release.
-
-2. Create the release branch on your machine:
+1. Create the release branch on your machine:
 
     === "Major or minor release"
 
         Check that `main` contains no changes that are missing on `develop`.
-        The list must contain only commits with a `(cherry picked from commit ...)` line:
+        Version bumps in `CITATION.cff` are left out of the list. The list must contain only commits with a `(cherry picked from commit ...)` line:
 
         ```console
         git fetch origin
-        git log --no-merges --format='%h %s' origin/develop..origin/main
+        git log --no-merges --format='%h %s' origin/develop..origin/main -- . ':(exclude)CITATION.cff'
         ```
 
         If the list contains another change, bring it into `develop` first.
@@ -371,7 +367,7 @@ Both kinds of release follow the same steps. Only step 2 differs.
 
         Each PR into `develop` is squash-merged, so each line is one PR.
         `--cherry-pick` hides changes that an earlier release already picked.
-        Select the fixes for this release and the version bump from step 1.
+        Select the fixes for this release.
         Cherry-pick them in the order of the list:
 
         ```console
@@ -386,8 +382,13 @@ Both kinds of release follow the same steps. Only step 2 differs.
     !!! warning "Every change lands on `develop` first"
         Do not open a fix PR against a release branch. Merge the fix into `develop`, then cherry-pick it.
         A change that exists only on a release branch is lost at the next major or minor release, because `-s ours` drops it.
+        The only exception is the version bump in `CITATION.cff`, which the next release replaces anyway.
 
-3. Push the release branch when step 2 is complete:
+2. Bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`), and commit it on the release branch.
+   The publish workflow fails if the version differs from the tag.
+   The bump stays on the release branch and on `main`. `CITATION.cff` on `develop` keeps the version of the last bump that reached `develop`.
+
+3. Push the release branch when steps 1 and 2 are complete:
 
     ```console
     git push -u origin release/vX.Y.Z
