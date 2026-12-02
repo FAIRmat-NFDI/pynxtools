@@ -170,6 +170,14 @@ def list_keys(file_path: str, output: str = None):
     help="Fail conversion and don't create an output file if the validation fails.",
 )
 @click.option(
+    "--skip-unsupported",
+    is_flag=True,
+    default=False,
+    help="Skip input files that the reader cannot read, with a warning, "
+    "e.g. for a folder with extra files. Without it, such a file stops the "
+    "conversion with an error.",
+)
+@click.option(
     "--skip-verify",
     is_flag=True,
     default=False,
@@ -206,6 +214,7 @@ def run(
     config_file: str,
     fail: bool,
     mapping: str | None,
+    skip_unsupported: bool = False,
     **kwargs,
 ):
     """Convert input files to a NeXus HDF5 file."""
@@ -232,6 +241,11 @@ def run(
 
     if config_file:
         kwargs["config_file"] = config_file
+
+    # Only pass skip_unsupported on when it is given, since not every reader
+    # accepts it.
+    if skip_unsupported:
+        kwargs["skip_unsupported"] = True
 
     file_list = []
     for file in files:

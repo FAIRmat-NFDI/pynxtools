@@ -17,7 +17,11 @@ import pytest
 from PIL import Image
 
 from pynxtools.dataconverter.readers.parsers import probe as probe_module
-from pynxtools.dataconverter.readers.parsers.probe import DEFAULT_HEAD_SIZE, FileProbe
+from pynxtools.dataconverter.readers.parsers.probe import (
+    DEFAULT_HEAD_SIZE,
+    FileProbe,
+    longest_matching_suffix,
+)
 
 
 def write_hdf5(path, userblock_size=0):
@@ -307,3 +311,17 @@ def test_probing_a_5_gb_file_reads_only_a_little(tmp_path, monkeypatch):
     assert not probe.is_zip
     assert not probe.is_tiff
     assert sum(bytes_read) < 1024**2
+
+
+@pytest.mark.parametrize(
+    "name, suffixes, expected",
+    [
+        pytest.param("scan.mtex.h5", [".h5", ".mtex.h5"], ".mtex.h5", id="longest"),
+        pytest.param("scan.H5", [".h5"], ".h5", id="upper-case"),
+        pytest.param("scan.txt", [".h5"], None, id="no-match"),
+        pytest.param("data/scan.h5", [".h5"], ".h5", id="path-with-folder"),
+    ],
+)
+def test_longest_matching_suffix(name, suffixes, expected):
+    """The longest suffix that the file name ends with is found."""
+    assert longest_matching_suffix(name, suffixes) == expected

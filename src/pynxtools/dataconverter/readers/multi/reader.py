@@ -11,9 +11,19 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from typing import Any, Union
+from typing import Any, ClassVar, Union
 
 from pynxtools.dataconverter.readers.base.reader import BaseReader
+from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+from pynxtools.dataconverter.readers.parsers.probe import (
+    FileProbe,
+    longest_matching_suffix,
+)
+from pynxtools.dataconverter.readers.parsers.registry import (
+    ParserRegistry,
+    UnsupportedFileError,
+)
 from pynxtools.dataconverter.readers.utils import (
     is_boolean,
     is_integer,
@@ -313,8 +323,10 @@ class MultiFormatReader(BaseReader):
 
     1. **objects** — ``handle_objects(objects)`` is called first so in-memory
        data is available to all subsequent steps.
-    2. **files** — each input file is dispatched to the matching handler in
-       ``self.extensions`` (sorted by ``processing_order`` if set).
+    2. **files** — all input files are sorted by ``processing_order`` (if
+       set). Each file goes to the handler in ``self.extensions`` for its
+       longest matching suffix. A file without a handler is read by one of
+       the ``file_parsers`` (see ``parse_file``).
     3. **static data** — ``setup_template()`` returns a dict/Template of entries
        that do not originate from input files (reader metadata, hard-coded values).
     4. **config file** — if ``self.config_file`` is set, it is parsed into
@@ -328,6 +340,11 @@ class MultiFormatReader(BaseReader):
 
     Subclasses must set ``supported_nxdls`` and define ``self.extensions`` in
     ``__init__``.  All other hook methods are optional.
+
+    ``self.extensions`` and ``file_parsers`` work side by side while the
+    plugins move to file parsers. ``self.extensions`` keeps the handlers for
+    ELN files, config files and older readers. ``file_parsers`` read the data
+    files. Later, ``self.extensions`` is only needed for ELN and config files.
 
     Built-in handlers (register in ``self.extensions`` to activate):
 
@@ -346,6 +363,8 @@ class MultiFormatReader(BaseReader):
 
     # Whitelist for the NXDLs that the reader supports and can process
     supported_nxdls: list[str] = []
+    # File parsers for the files that have no handler in self.extensions.
+    file_parsers: ClassVar[list[type[FileParser]]] = []
     # Type annotation only — each instance gets its own dict in __init__.
     extensions: dict[str, Callable[[Any], dict]]
     kwargs: dict[str, Any] | None = None
@@ -366,6 +385,9 @@ class MultiFormatReader(BaseReader):
         self.config_file = config_file
         self.config_dict: dict[str, Any] = {}
         self.eln_data: dict[str, Any] = {}
+        self.parsed: dict[str, ParsedData] = {}
+        # All entries by name, before entries with the same name are combined.
+        self.entries_by_name: dict[str, list[ParsedData]] = {}
         # Instance-level dict — avoids shared mutable class attribute.
         # Subclasses override this in their own __init__.
         self.extensions: dict[str, Callable[[Any], dict]] = {}
@@ -509,6 +531,73 @@ class MultiFormatReader(BaseReader):
         """
         return None
 
+    def parse_file(
+        self, registry: ParserRegistry, file_path: str, skip_unsupported: bool = False
+    ) -> None:
+        """
+        Read one file with the right parser and keep its entries.
+
+        The registry finds the parser that can read the file. The parser reads
+        it, and each entry it finds is stored in ``self.entries_by_name``.
+
+        If no parser can read the file, or the path is a folder or does not
+        exist, an error is raised. With ``skip_unsupported=True`` the file is
+        skipped with a warning instead. If two parsers can read the same file,
+        that is always an error, because the plugin has to decide.
+
+        Raises:
+            UnsupportedFileError: No parser can read the file.
+            AmbiguousFormatError: Two or more parsers can read the file.
+            OSError: The file does not exist or is a folder.
+            NotImplementedError: The file only holds metadata for other
+                files, which is not supported yet.
+        """
+        # Find the parser. A missing file or a folder fails here, too.
+        try:
+            probe = FileProbe.from_path(file_path)
+            parser_class = registry.identify(probe)
+        except (UnsupportedFileError, OSError) as error:
+            if not skip_unsupported:
+                raise
+            logger.warning(f"{error} Ignoring file {file_path}.")
+            return
+        # Metadata files are linked to their main files in a later step.
+        if parser_class.role == "metadata":
+            raise NotImplementedError(
+                f"{parser_class.__name__} only adds metadata to other files, "
+                f"which MultiFormatReader does not support yet: {file_path}."
+            )
+        # Read the file. If it fails, add the file name to the error.
+        parser = parser_class()
+        try:
+            parser.parse(probe)
+        except Exception as error:
+            error.add_note(f"{parser_class.__name__} failed to read {file_path}.")
+            raise
+        # Keep the entries. Entries with the same name are combined later.
+        for name, entry in parser.data.items():
+            self.entries_by_name.setdefault(name, []).append(entry)
+
+    def combine_entries(self, name: str, entries: list[ParsedData]) -> ParsedData:
+        """
+        Combine entries with the same name that come from different files.
+
+        By default this is an error, because only the reader knows how to
+        combine them. A reader can override this method, for example to put
+        the scans of several files into one entry.
+
+        Example: a.txt and b.txt both give an entry "entry_1". The default
+        raises a ValueError that names both files.
+
+        Raises:
+            ValueError: Always, unless a reader overrides this method.
+        """
+        files = ", ".join(str(entry.source) for entry in entries)
+        raise ValueError(
+            f"The entry name {name!r} is given by more than one file: {files}. "
+            "The reader has to override combine_entries to combine them."
+        )
+
     def read(
         self,
         template: dict = None,
@@ -536,14 +625,25 @@ class MultiFormatReader(BaseReader):
         processing_order = self.lower_case_processing_order
 
         def get_processing_order(path: str) -> tuple[int, str | int]:
-            ext = os.path.splitext(path)[1].lower()
-            if ext not in processing_order:
-                return (1, ext)
-            return (0, processing_order.index(ext))
+            suffix = longest_matching_suffix(path, processing_order)
+            if suffix is None:
+                return (1, os.path.splitext(path)[1].lower())
+            return (0, processing_order.index(suffix))
+
+        # Readers that declare file_parsers get a registry to find them.
+        registry = ParserRegistry(self.file_parsers) if self.file_parsers else None
+        skip_unsupported = self.kwargs.get("skip_unsupported", False)
+        self.parsed = {}
+        self.entries_by_name = {}
 
         for file_path in sorted(file_paths or [], key=get_processing_order):
-            extension = os.path.splitext(file_path)[1].lower()
-            if extension not in handlers:
+            # A handler in self.extensions comes first, as before.
+            suffix = longest_matching_suffix(file_path, list(handlers))
+            # No handler: let the parsers read the file.
+            if suffix is None and registry is not None:
+                self.parse_file(registry, file_path, skip_unsupported)
+                continue
+            if suffix is None:
                 logger.warning(
                     f"File {file_path} has an unsupported extension, ignoring file."
                 )
@@ -551,7 +651,14 @@ class MultiFormatReader(BaseReader):
             if not os.path.exists(file_path):
                 logger.warning(f"File {file_path} does not exist, ignoring entry.")
                 continue
-            template.update(handlers[extension](file_path))
+            template.update(handlers[suffix](file_path))
+
+        # Entries with the same name from different files are combined.
+        for name, entries in self.entries_by_name.items():
+            if len(entries) == 1:
+                self.parsed[name] = entries[0]
+            else:
+                self.parsed[name] = self.combine_entries(name, entries)
 
         # 3. Static data not derived from input files.
         template.update(self.setup_template())

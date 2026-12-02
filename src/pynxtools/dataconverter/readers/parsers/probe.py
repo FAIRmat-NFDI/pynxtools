@@ -16,7 +16,7 @@ of a file, so probing stays cheap even for files of several GB.
 import os
 import warnings
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -35,6 +35,23 @@ def _read_bytes(path: Path, offset: int, size: int) -> bytes:
     with path.open("rb") as file:
         file.seek(offset)
         return file.read(size)
+
+
+def longest_matching_suffix(
+    path: str | os.PathLike, suffixes: Iterable[str]
+) -> str | None:
+    """
+    Find the longest suffix in ``suffixes`` that the file name ends with.
+
+    Example: the file ``scan.mtex.h5`` ends with both ``.h5`` and
+    ``.mtex.h5``. The longer one, ``.mtex.h5``, is returned.
+
+    Upper and lower case are treated the same. If no suffix fits, the
+    result is ``None``.
+    """
+    name = os.path.basename(path).lower()
+    matching = [suffix for suffix in suffixes if name.endswith(suffix.lower())]
+    return max(matching, key=len, default=None)
 
 
 @dataclass(frozen=True)

@@ -259,3 +259,29 @@ def test_params_file():
     (dirpath / "testdata.nxs").unlink()
 
     assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "option, expected",
+    [
+        pytest.param([], None, id="not-given"),
+        pytest.param(["--skip-unsupported"], True, id="skip-unsupported"),
+    ],
+)
+def test_skip_unsupported_option_is_passed_to_the_reader(monkeypatch, option, expected):
+    """
+    ``--skip-unsupported`` reaches the reader as ``skip_unsupported=True``.
+    Without the option, nothing is passed, because not every reader accepts it.
+    """
+    passed = {}
+    monkeypatch.setattr(
+        "pynxtools.dataconverter.cli._convert",
+        lambda *args, **kwargs: passed.update(kwargs),
+    )
+
+    result = CliRunner().invoke(
+        run, ["--reader", "example", "--nxdl", "NXtest", *option]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert passed.get("skip_unsupported") == expected

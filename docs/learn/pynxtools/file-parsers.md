@@ -133,7 +133,60 @@ If several keys end with `path`, a warning names them all; write the full key in
 
 ## File parsers and the `MultiFormatReader`
 
-The `MultiFormatReader` calls a handler for each input file, chosen by its extension, and fills the template from the config file through callbacks such as `get_data` and `get_attr`. File parsers fit into this as follows: the handler asks the `ParserRegistry` which parser reads the file and calls its `parse`, and the callbacks return values from the resulting `ParsedData`. [How-tos > pynxtools > Write a file parser for your plugin > Call the parsers from your reader](../../how-tos/pynxtools/write-a-file-parser.md#3-call-the-parsers-from-your-reader) shows such a reader. Currently, the `MultiFormatReader` chooses a handler by file extension only and does not know about file parsers, so your reader calls them from its handler, as in the how-to.
+To use file parsers in your reader, list them in `file_parsers`:
+
+```python
+from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader
+
+
+class SpectrumReader(MultiFormatReader):
+    supported_nxdls = ["NXsimple"]
+    file_parsers = [SpectrumTextParser, SpectrumResultsParser]
+```
+
+When you convert, the reader handles each input file like this:
+
+1. It sorts the files by `processing_order`.
+2. If `self.extensions` has a handler for the file, for example for an ELN file, the handler reads it.
+3. Otherwise, the `ParserRegistry` picks the parser for the file, and the parser reads it. The result is stored in `self.parsed`.
+
+Your `get_data` and `get_attr` methods then take the values from `self.parsed`. A reader without `file_parsers` works as before.
+
+### Files that no parser can read
+
+If no parser can read a file, the conversion stops with an `UnsupportedFileError`. The same happens for a file that does not exist, or for a folder.
+
+To skip such files instead, add `--skip-unsupported`. The reader then shows a warning for each skipped file. This is useful when you convert a whole folder that also holds other files, such as a README:
+
+```bash
+pynx convert <data-folder> --reader <reader-name> --nxdl <application-definition> --skip-unsupported
+```
+
+If two parsers can read the same file, the conversion always stops, also with `--skip-unsupported`. This is a problem in the plugin, and its parsers must be fixed.
+
+### Entries with the same name
+
+Sometimes two files give an entry with the same name. By default, the conversion then stops with a `ValueError` that names both files, because only the reader knows how to combine them.
+
+To combine them, override `combine_entries` in your reader. It is called after all files are read, once for each such name. In this example, later files overwrite the values of earlier ones:
+
+```python
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+
+
+class SpectrumReader(MultiFormatReader):
+    supported_nxdls = ["NXsimple"]
+    file_parsers = [SpectrumTextParser, SpectrumResultsParser]
+
+    def combine_entries(self, name, entries):
+        """Combine the entries in file order. Later files overwrite earlier ones."""
+        data = {}
+        metadata = {}
+        for entry in entries:
+            data.update(entry.data)
+            metadata.update(entry.metadata)
+        return ParsedData(data=data, metadata=metadata)
+```
 
 ## Related pages
 
