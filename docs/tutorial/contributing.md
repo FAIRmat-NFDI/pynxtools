@@ -39,7 +39,7 @@ Unlike NOMAD, `develop` only receives squash merges. Nothing is merged back from
 | Feature development and bug fixes | `develop` |
 | PR review and integration | `develop` |
 | Selecting fixes for a patch release | `release/vX.Y.Z` |
-| Version bump for a release | `release/vX.Y.Z` |
+| Version bump for a release | `develop` |
 | Published release history | `main` |
 
 Each pair of branches uses one merge method:
@@ -51,7 +51,7 @@ Each pair of branches uses one merge method:
 | `release/vX.Y.Z` | `main` | Merge commit |
 
 Squash merges give one commit per PR on `develop`, so a patch release can pick a change as a single commit.
-Because every change lands on `develop` first, `main` only contains changes that are also on `develop`, plus version bumps.
+Because every change lands on `develop` first, `main` only contains changes that are also on `develop`.
 A major or minor release relies on this rule: it replaces the content of `main` with the content of `develop` (see [Release workflow](#release-workflow)).
 
 The `Check if source is release/*` workflow
@@ -322,14 +322,18 @@ There are two kinds of release:
 - **Major or minor release** (`vX.Y.0`): contains everything on `develop`. The release branch is created from `develop`.
 - **Patch release** (`vX.Y.Z`, `Z` > 0): contains only selected fixes. The release branch is created from `main`, which holds the last release, so unreleased work on `develop` stays out.
 
-Both kinds of release follow the same steps. Only step 1 differs.
+Both kinds of release follow the same steps. Only step 2 differs.
 
-1. Create the release branch:
+1. Bump the version on `develop`. Open a PR into `develop` that sets `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`), and squash-merge it.
+   The publish workflow fails if the version in `CITATION.cff` differs from the tag.
+   `CITATION.cff` on `develop` always names the last release, also after a patch release.
+
+2. Create the release branch on your machine:
 
     === "Major or minor release"
 
         Check that `main` contains no changes that are missing on `develop`.
-        The list must contain only version bumps and commits with a `(cherry picked from commit ...)` line:
+        The list must contain only commits with a `(cherry picked from commit ...)` line:
 
         ```console
         git fetch origin
@@ -358,37 +362,44 @@ Both kinds of release follow the same steps. Only step 1 differs.
         git switch -c release/vX.Y.Z origin/main
         ```
 
-        Add the label `release/vX.Y.Z` to each merged PR on `develop` that goes into the release.
-        Then cherry-pick all labelled PRs in the order in which they were merged:
+        List the changes on `develop` that are not on `main` yet, oldest first:
 
         ```console
-        gh pr list --base develop --state merged --label "release/vX.Y.Z" \
-            --json mergeCommit,mergedAt \
-            --jq 'sort_by(.mergedAt)[].mergeCommit.oid' \
-          | xargs git cherry-pick -x
+        git log --reverse --no-merges --cherry-pick --right-only \
+            --format='%h %s' origin/main...origin/develop
         ```
 
-        Each PR into `develop` is squash-merged, so each PR is one commit.
-        `-x` adds the SHA of the original commit to each commit message. The check in the major or minor release step uses these lines.
+        Each PR into `develop` is squash-merged, so each line is one PR.
+        `--cherry-pick` hides changes that an earlier release already picked.
+        Select the fixes for this release and the version bump from step 1.
+        Cherry-pick them in the order of the list:
+
+        ```console
+        git cherry-pick -x <sha> <sha> ...
+        ```
+
+        `-x` adds the SHA of the original commit to each commit message. The check for a major or minor release uses these lines.
         If a commit does not apply, `git cherry-pick` stops. Resolve the conflict, then run `git cherry-pick --continue`.
+        A change that needed conflict resolution can show up in the list again for the next patch release.
         A selected change can depend on a change that you did not select. CI on the release branch shows most of these cases.
 
     !!! warning "Every change lands on `develop` first"
         Do not open a fix PR against a release branch. Merge the fix into `develop`, then cherry-pick it.
         A change that exists only on a release branch is lost at the next major or minor release, because `-s ours` drops it.
 
-2. Push the release branch:
+3. Push the release branch when step 2 is complete:
 
     ```console
     git push -u origin release/vX.Y.Z
     ```
 
-3. Commit only the version bump on this branch: bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`).
-   The publish workflow fails if it differs from the tag.
+    After the push, the branch protection of `release/v*` accepts changes only through a PR.
+    If a cherry-pick is missing, push it on a separate branch and squash-merge a PR into the release branch.
+
 4. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
 5. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`
    or if the tagged commit is not on that branch.
-6. Once CI passes and the release is published to PyPI, merge the PR with a merge commit.
+6. Once CI passes and the release is published to PyPI, merge the PR with a merge commit. `main` accepts no other merge method.
    The tagged commit is then part of the history of `main`.
 7. Delete the `release/vX.Y.Z` branch.
 
