@@ -8,6 +8,7 @@
 
 import logging
 import os
+from typing import ClassVar, Literal
 
 import pytest
 
@@ -70,11 +71,38 @@ class AnotherSpectrumParser(HeaderParser):
 
 
 class ResultsParser(HeaderParser):
-    """Reads ``RESULTS`` files, which only add metadata to spectrum files."""
+    """
+    Reads ``RESULTS`` files, which only add metadata to spectrum files.
 
-    role = "metadata"
+    The third line of the file is the metadata, as ``key=value``. For
+    example, ``quantification=C 50%`` adds that key and value to the entries
+    of the spectrum files.
+    """
+
+    # The full type lets ExportParser below change the role to "primary".
+    role: ClassVar[Literal["primary", "metadata"]] = "metadata"
     compatible_primary = (SpectrumParser,)
     header = "RESULTS"
+
+    def _parse(self, probe, **options):
+        """Give one entry that holds the metadata to add."""
+        _, entry_name, pair = probe.head.decode().split("\n")[:3]
+        key, value = pair.split("=")
+        return {entry_name: ParsedData(metadata={key: value})}
+
+
+class ExportParser(ResultsParser):
+    """
+    Reads ``EXPORT`` files, which are main files that also add metadata.
+
+    Each file makes its own entry, like a spectrum file. It also adds its
+    metadata to the spectrum files, like a results file. A real example is
+    the CasaXPS text export of a VAMAS file: it holds its own spectra, and
+    it can add metadata to the matching ``.vms`` file.
+    """
+
+    role = "primary"
+    header = "EXPORT"
 
 
 class BrokenParser(HeaderParser):
@@ -170,6 +198,75 @@ def make_files(tmp_path, files):
     return tuple(paths)
 
 
+# The files for the metadata tests. RESULTS only adds metadata to spectrum
+# files. EXPORT makes its own entry and also adds metadata to spectrum files.
+SPECTRUM_1 = ("a.txt", ["SPECTRUM", "entry_1"])
+SPECTRUM_2 = ("b.txt", ["SPECTRUM", "entry_2"])
+IMAGE = ("c.txt", ["IMAGE", "entry_3"])
+RESULTS = ("results.txt", ["RESULTS", "results", "quantification=C 50%"])
+EXPORT = ("export.txt", ["EXPORT", "export", "quantification=C 50%"])
+
+
+@pytest.mark.parametrize(
+    "files, expected",
+    [
+        pytest.param(
+            [SPECTRUM_1, RESULTS],
+            {"entry_1": "C 50%"},
+            id="metadata-file-last",
+        ),
+        pytest.param(
+            [RESULTS, SPECTRUM_1],
+            {"entry_1": "C 50%"},
+            id="metadata-file-first",
+        ),
+        pytest.param(
+            [SPECTRUM_1, SPECTRUM_2, RESULTS],
+            {"entry_1": "C 50%", "entry_2": "C 50%"},
+            id="several-main-files-metadata-last",
+        ),
+        pytest.param(
+            [RESULTS, SPECTRUM_1, SPECTRUM_2],
+            {"entry_1": "C 50%", "entry_2": "C 50%"},
+            id="several-main-files-metadata-first",
+        ),
+        pytest.param(
+            [SPECTRUM_1, IMAGE, RESULTS],
+            {"entry_1": "C 50%", "entry_3": None},
+            id="only-matching-main-files",
+        ),
+        pytest.param(
+            [EXPORT, SPECTRUM_1],
+            {"entry_1": "C 50%", "export": "C 50%"},
+            id="main-file-that-also-adds-metadata",
+        ),
+        pytest.param(
+            [EXPORT],
+            {"export": "C 50%"},
+            id="main-file-that-adds-metadata-alone",
+        ),
+    ],
+)
+def test_metadata_file_is_added_to_its_main_files(tmp_path, files, expected):
+    """
+    A metadata file adds its metadata to every main file it matches, whatever
+    the order of the input files.
+
+    Metadata files make no entries of their own. ``None`` means the entry
+    did not get the metadata.
+    """
+    paths = make_files(tmp_path, files)
+
+    reader = reader_with(SpectrumParser, ImageParser, ResultsParser, ExportParser)
+    reader.read(template=Template(), file_paths=paths)
+
+    quantification = {
+        name: entry.metadata.get("quantification")
+        for name, entry in reader.parsed.items()
+    }
+    assert quantification == expected
+
+
 @pytest.mark.parametrize(
     "files, expected",
     [
@@ -260,11 +357,34 @@ def test_processing_order_applies_to_parser_files(tmp_path, processing_order, ex
         ),
         pytest.param(
             [SpectrumParser, ResultsParser],
-            [("results.txt", ["RESULTS", "entry_1"])],
+            [("results.txt", ["RESULTS", "results", "quantification=C 50%"])],
             False,
-            NotImplementedError,
-            "ResultsParser",
-            id="metadata-parser",
+            UnsupportedFileError,
+            "SpectrumParser",
+            id="metadata-without-main-file",
+        ),
+        pytest.param(
+            [SpectrumParser, ImageParser, ResultsParser],
+            [
+                ("b.txt", ["IMAGE", "entry_1"]),
+                ("results.txt", ["RESULTS", "results", "quantification=C 50%"]),
+            ],
+            False,
+            UnsupportedFileError,
+            "SpectrumParser",
+            id="metadata-without-matching-main-file",
+        ),
+        pytest.param(
+            [SpectrumParser, ResultsParser],
+            [
+                ("a.txt", ["SPECTRUM", "entry_1"]),
+                ("r1.txt", ["RESULTS", "results_1", "quantification=C 50%"]),
+                ("r2.txt", ["RESULTS", "results_2", "quantification=C 40%"]),
+            ],
+            False,
+            ValueError,
+            "quantification.*already set by .*r1.txt",
+            id="two-metadata-files-set-same-key",
         ),
         pytest.param(
             [SpectrumParser, ImageParser],
@@ -313,6 +433,10 @@ def test_file_that_cannot_be_read_raises_and_names_the_file(
         pytest.param([("notes.txt", ["NOTES", "entry_1"])], id="no-parser-accepts"),
         pytest.param([("missing.txt", MISSING)], id="missing-file"),
         pytest.param([("folder.txt", FOLDER)], id="directory"),
+        pytest.param(
+            [("results.txt", ["RESULTS", "results", "quantification=C 50%"])],
+            id="metadata-without-main-file",
+        ),
     ],
 )
 def test_file_that_cannot_be_read_is_skipped_with_skip_unsupported(
@@ -324,7 +448,7 @@ def test_file_that_cannot_be_read_is_skipped_with_skip_unsupported(
     """
     paths = make_files(tmp_path, files)
 
-    reader = reader_with(SpectrumParser, ImageParser)
+    reader = reader_with(SpectrumParser, ImageParser, ResultsParser)
     reader.read(template=Template(), file_paths=paths, skip_unsupported=True)
 
     assert reader.parsed == {}

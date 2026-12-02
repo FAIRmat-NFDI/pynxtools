@@ -11,6 +11,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, ClassVar, Union
 
 from pynxtools.dataconverter.readers.base.reader import BaseReader
@@ -532,25 +533,32 @@ class MultiFormatReader(BaseReader):
         return None
 
     def parse_file(
-        self, registry: ParserRegistry, file_path: str, skip_unsupported: bool = False
-    ) -> None:
+        self,
+        registry: ParserRegistry,
+        file_path: str,
+        skip_unsupported: bool = False,
+    ) -> tuple[FileParser, FileProbe] | None:
         """
         Read one file with the right parser and keep its entries.
 
         The registry finds the parser that can read the file. The parser reads
         it, and each entry it finds is stored in ``self.entries_by_name``.
+        Files that only hold metadata make no entries. ``add_metadata`` adds
+        them to their main files later.
 
         If no parser can read the file, or the path is a folder or does not
         exist, an error is raised. With ``skip_unsupported=True`` the file is
         skipped with a warning instead. If two parsers can read the same file,
         that is always an error, because the plugin has to decide.
 
+        Returns:
+            The parser with the file it read, or ``None`` if the file was
+            skipped.
+
         Raises:
             UnsupportedFileError: No parser can read the file.
             AmbiguousFormatError: Two or more parsers can read the file.
             OSError: The file does not exist or is a folder.
-            NotImplementedError: The file only holds metadata for other
-                files, which is not supported yet.
         """
         # Find the parser. A missing file or a folder fails here, too.
         try:
@@ -560,13 +568,7 @@ class MultiFormatReader(BaseReader):
             if not skip_unsupported:
                 raise
             logger.warning(f"{error} Ignoring file {file_path}.")
-            return
-        # Metadata files are linked to their main files in a later step.
-        if parser_class.role == "metadata":
-            raise NotImplementedError(
-                f"{parser_class.__name__} only adds metadata to other files, "
-                f"which MultiFormatReader does not support yet: {file_path}."
-            )
+            return None
         # Read the file. If it fails, add the file name to the error.
         parser = parser_class()
         try:
@@ -574,9 +576,83 @@ class MultiFormatReader(BaseReader):
         except Exception as error:
             error.add_note(f"{parser_class.__name__} failed to read {file_path}.")
             raise
+
+        # Metadata files make no entries of their own.
+        if parser_class.role == "metadata":
+            return parser, probe
         # Keep the entries. Entries with the same name are combined later.
         for name, entry in parser.data.items():
             self.entries_by_name.setdefault(name, []).append(entry)
+        return parser, probe
+
+    def add_metadata(
+        self, files: list[tuple[FileParser, FileProbe]], skip_unsupported: bool = False
+    ) -> None:
+        """
+        Add each metadata file to every main file it matches.
+
+        Example: a results file matches the spectrum files, so its metadata is
+        added to the entries of every spectrum file.
+
+        This runs after all files are read, so the order of the input files
+        does not matter. A main file can add metadata, too, if its parser
+        names other parsers in ``compatible_primary``.
+
+        A metadata file that matches no main file raises an error. With
+        ``skip_unsupported=True`` it is skipped with a warning instead.
+
+        Raises:
+            UnsupportedFileError: A metadata file matches no main file.
+            ValueError: Two files set the same metadata key in one entry.
+        """
+        main_files = [(p, probe) for p, probe in files if p.role == "primary"]
+        sources = [(p, probe) for p, probe in files if p.compatible_primary]
+        # Which file set which key, to catch two files setting the same key.
+        set_by: dict[tuple[str, str], Path] = {}
+
+        for source, source_probe in sources:
+            # Find the main files this file matches, and why the others don't.
+            matching_main_files = []
+            reasons = {}
+            for main, main_probe in main_files:
+                if main is source:
+                    continue
+                version = type(main).detect_version(main_probe)
+                result = source.accepts_primary(type(main), version)
+                if result:
+                    matching_main_files.append(main)
+                else:
+                    reasons[type(main).__name__] = result.reason
+            # A main file is fine on its own. A metadata file needs a main file.
+            if not matching_main_files and source.role == "metadata":
+                if not reasons:
+                    expected = ", ".join(
+                        parser.__name__ for parser in source.compatible_primary
+                    )
+                    reasons[type(source).__name__] = (
+                        "There is no main file to add metadata to. "
+                        f"Compatible primary parsers: {expected}."
+                    )
+                error = UnsupportedFileError(source_probe.path, reasons)
+                if not skip_unsupported:
+                    raise error
+                logger.warning(f"{error} Ignoring file {source_probe.path}.")
+                continue
+            # Add the metadata, and check that no other file set the same key.
+            for main in matching_main_files:
+                before = {name: dict(e.metadata) for name, e in main.data.items()}
+                source.add_metadata_to(main.data)
+                for name, entry in main.data.items():
+                    for key, value in entry.metadata.items():
+                        if key in before[name] and before[name][key] is value:
+                            continue
+                        earlier = set_by.setdefault((name, key), source_probe.path)
+                        if earlier != source_probe.path:
+                            raise ValueError(
+                                f"The metadata key {key!r} of entry {name!r} is "
+                                f"already set by {earlier}, so "
+                                f"{source_probe.path} cannot set it again."
+                            )
 
     def combine_entries(self, name: str, entries: list[ParsedData]) -> ParsedData:
         """
@@ -635,13 +711,16 @@ class MultiFormatReader(BaseReader):
         skip_unsupported = self.kwargs.get("skip_unsupported", False)
         self.parsed = {}
         self.entries_by_name = {}
+        parsed_files = []
 
         for file_path in sorted(file_paths or [], key=get_processing_order):
             # A handler in self.extensions comes first, as before.
             suffix = longest_matching_suffix(file_path, list(handlers))
             # No handler: let the parsers read the file.
             if suffix is None and registry is not None:
-                self.parse_file(registry, file_path, skip_unsupported)
+                parsed_file = self.parse_file(registry, file_path, skip_unsupported)
+                if parsed_file is not None:
+                    parsed_files.append(parsed_file)
                 continue
             if suffix is None:
                 logger.warning(
@@ -652,6 +731,9 @@ class MultiFormatReader(BaseReader):
                 logger.warning(f"File {file_path} does not exist, ignoring entry.")
                 continue
             template.update(handlers[suffix](file_path))
+
+        # When all files are read, add the metadata files to their main files.
+        self.add_metadata(parsed_files, skip_unsupported)
 
         # Entries with the same name from different files are combined.
         for name, entries in self.entries_by_name.items():

@@ -155,7 +155,7 @@ class SpectrumResultsParser(FileParser):
         return {"entry": ParsedData(metadata={f"results/{k}": v for k, v in rows})}
 ```
 
-Before you combine its entries with those of a primary file, check that it works with that file's version:
+The reader adds the metadata to the main file for you (see step 3). Before it does, it checks that the metadata file works with the version of the main file. You can run this check yourself, for example in a test:
 
 ```python
 from pynxtools.dataconverter.readers.parsers.probe import FileProbe
@@ -169,71 +169,53 @@ if not result:
 
 A parser with `role = "primary"` can set `compatible_primary` as well, if its files can also add metadata to another parser's entries.
 
-## 3. Call the parsers from your reader
+## 3. Use the parsers in your reader
 
-Put your parsers into a `ParserRegistry`. For each input file, `identify` returns the one parser that reads it:
-
-```python
-from pynxtools.dataconverter.readers.parsers.registry import ParserRegistry
-
-REGISTRY = ParserRegistry([SpectrumTextParser, SpectrumResultsParser])
-
-parser = REGISTRY.identify("spectrum.txt")  # SpectrumTextParser
-```
-
-If no parser accepts the file, `identify` raises an `UnsupportedFileError` that lists every parser's reason, so the user sees why their file was rejected. If two parsers accept it, it raises an `AmbiguousFormatError`; see [Learn > pynxtools > File parsers](../../learn/pynxtools/file-parsers.md#choosing-a-parser-parserregistry) for how the registry decides.
-
-In a reader based on the `MultiFormatReader`, call the registry from a handler for your file extensions, and let `get_data`, `get_attr` and `get_data_dims` return the parsed values. The config file then addresses them with `@data:counts` and `@attrs:instrument/vendor`:
+To use your parsers, list them in `file_parsers` in your reader. Then write `get_data`, `get_attr` and `get_data_dims` so that they return the values the parsers read:
 
 ```python
 from typing import Any
 
 from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader
-from pynxtools.dataconverter.readers.parsers.probe import FileProbe
 
 
 class SpectrumReader(MultiFormatReader):
     supported_nxdls = ["NXsimple"]
+    file_parsers = [SpectrumTextParser, SpectrumResultsParser]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.parsed: dict[str, Any] = {}
-        self.extensions = {
-            ".txt": self.handle_parser_file,
-            ".dat": self.handle_parser_file,
-            ".csv": self.handle_parser_file,
-            ".json": self.set_config_file,
-        }
-
-    def handle_parser_file(self, file_path: str) -> dict[str, Any]:
-        probe = FileProbe.from_path(file_path)  # probe once, for identify and parse
-        parser = REGISTRY.identify(probe)()
-        parser.parse(probe)
-        self.parsed[parser.role] = parser.data["entry"]
-        return {}
+        self.extensions = {".json": self.set_config_file}
 
     def get_attr(self, key: str, path: str) -> Any:
-        for entry in self.parsed.values():
-            value = entry.get_metadata(path)
-            if value is not None:
-                return value
-        return None
+        return self.parsed["entry"].get_metadata(path)
 
     def get_data(self, key: str, path: str) -> Any:
-        return self.parsed["primary"].get_data(path)
+        return self.parsed["entry"].get_data(path)
 
     def get_data_dims(self, key: str, path: str) -> list[str]:
-        return self.parsed["primary"].get_dims(path)
+        return self.parsed["entry"].get_dims(path)
 ```
 
-To find the parsers that can add metadata to a primary file, ask the registry with that file's version:
+You don't need to write anything else. When you convert, the reader:
 
-```python
-REGISTRY.metadata_parsers_for(SpectrumTextParser, version="1.6")  # [SpectrumResultsParser]
-REGISTRY.metadata_parsers_for(SpectrumTextParser, version="1.2")  # []
-```
+1. Finds the right parser for each input file, and lets it read the file. Only the `.json` config file is read by its handler in `self.extensions`.
+2. Adds the metadata files to their main files, once all files are read. In this example, the values of the results file end up in the entry of the spectrum file. The order of the input files does not matter.
+3. Stores the entries in `self.parsed`, by entry name.
+
+In the config file, you can then use the values with `@data:counts`, `@attrs:instrument/vendor` or `@attrs:results/C`.
+
+If no parser can read a file, the conversion stops with an error that says why each parser rejected it. It also stops if two parsers can read the same file. To skip files that no parser can read, for example a README in your data folder, use `--skip-unsupported`. For details, see [Learn > pynxtools > File parsers](../../learn/pynxtools/file-parsers.md#file-parsers-and-the-multiformatreader).
 
 ## 4. Test your parsers
+
+For the tests, put the parsers of your reader in a `ParserRegistry`:
+
+```python
+from pynxtools.dataconverter.readers.parsers.registry import ParserRegistry
+
+REGISTRY = ParserRegistry(SpectrumReader.file_parsers)
+```
 
 - Check that no two parsers claim the same example file. `ambiguities` returns every file that more than one parser accepts, so for your example files it should return nothing:
 
