@@ -150,7 +150,7 @@ When you convert, the reader handles each input file like this:
 2. If `self.extensions` has a handler for the file, for example for an ELN file, the handler reads it.
 3. Otherwise, the `ParserRegistry` picks the parser for the file, and the parser reads it. The result is stored in `self.parsed`.
 
-Your `get_data` and `get_attr` methods then take the values from `self.parsed`. A reader without `file_parsers` works as before.
+The reader writes one NeXus entry for each entry in `self.parsed`. When it fills an entry from the config file, `@attrs:<path>` and `@data:<path>` take their values from that entry: `get_attr` uses `ParsedData.get_metadata`, and `get_data` uses `ParsedData.get_data`. An `xarray.DataArray` is given as a numpy array. For a `*` in the config file, `get_data_dims` finds the names in the keys of that entry, see the wildcard notation in [Learn > pynxtools > The MultiFormatReader as a reader superclass](multi-format-reader.md#special-rules). So a reader with `file_parsers` doesn't need its own lookup methods. A reader without `file_parsers` works as before and keeps its own methods.
 
 ### Files that no parser can read
 

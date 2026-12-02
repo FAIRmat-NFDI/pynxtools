@@ -171,11 +171,9 @@ A parser with `role = "primary"` can set `compatible_primary` as well, if its fi
 
 ## 3. Use the parsers in your reader
 
-To use your parsers, list them in `file_parsers` in your reader. Then write `get_data`, `get_attr` and `get_data_dims` so that they return the values the parsers read:
+To use your parsers, list them in `file_parsers` in your reader:
 
 ```python
-from typing import Any
-
 from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader
 
 
@@ -186,22 +184,14 @@ class SpectrumReader(MultiFormatReader):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.extensions = {".json": self.set_config_file}
-
-    def get_attr(self, key: str, path: str) -> Any:
-        return self.parsed["entry"].get_metadata(path)
-
-    def get_data(self, key: str, path: str) -> Any:
-        return self.parsed["entry"].get_data(path)
-
-    def get_data_dims(self, key: str, path: str) -> list[str]:
-        return self.parsed["entry"].get_dims(path)
 ```
 
 You don't need to write anything else. When you convert, the reader:
 
 1. Finds the right parser for each input file, and lets it read the file. Only the `.json` config file is read by its handler in `self.extensions`.
 2. Adds the metadata files to their main files, once all files are read. In this example, the values of the results file end up in the entry of the spectrum file. The order of the input files does not matter.
-3. Stores the entries in `self.parsed`, by entry name.
+3. Stores the entries in `self.parsed`, by entry name, and writes one NeXus entry for each of them.
+4. Fills the template from the config file. `@attrs`, `@data` and `*` take their values from the entry that is being filled, so you don't need your own `get_attr`, `get_data` or `get_data_dims`.
 
 In the config file, you can then use the values with `@data:counts`, `@attrs:instrument/vendor` or `@attrs:results/C`.
 
