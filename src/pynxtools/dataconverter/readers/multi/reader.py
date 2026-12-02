@@ -455,6 +455,8 @@ class MultiFormatReader(BaseReader):
         # Which ELN file gave each key, to name the files in error messages.
         self.eln_files_by_key: dict[str, str] = {}
         self.parsed: dict[str, ParsedData] = {}
+        # Options for the file parsers, e.g. {"remove_align": False}.
+        self.parser_options: dict[str, Any] = {}
         # All entries by name, before entries with the same name are combined.
         self.entries_by_name: dict[str, list[ParsedData]] = {}
         # Instance-level dict — avoids shared mutable class attribute.
@@ -787,6 +789,30 @@ class MultiFormatReader(BaseReader):
         """
         return None
 
+    def check_parser_options(self, options: dict[str, Any] | None) -> dict[str, Any]:
+        """
+        Check that a file parser of this reader knows each option.
+
+        Example: ``{"remove_align": False}`` is fine if one of the
+        ``file_parsers`` has ``remove_align`` in its ``options_schema``. Each
+        parser later gets only the options it knows, see ``parse_file``.
+
+        Raises:
+            TypeError: If no file parser of this reader knows an option.
+        """
+        options = dict(options or {})
+        known = sorted(
+            {name for parser in self.file_parsers for name in parser.option_names()}
+        )
+        unknown = sorted(set(options) - set(known))
+        if unknown:
+            raise TypeError(
+                f"No file parser of {type(self).__name__} knows the parser "
+                f"option(s) {', '.join(unknown)}. "
+                f"Known options: {', '.join(known) or '<none>'}."
+            )
+        return options
+
     def parse_file(
         self,
         registry: ParserRegistry,
@@ -826,8 +852,11 @@ class MultiFormatReader(BaseReader):
             return None
         # Read the file. If it fails, add the file name to the error.
         parser = parser_class()
+        # Give the parser only the options it knows.
+        names = parser_class.option_names()
+        options = {k: v for k, v in self.parser_options.items() if k in names}
         try:
-            parser.parse(probe)
+            parser.parse(probe, **options)
         except Exception as error:
             error.add_note(f"{parser_class.__name__} failed to read {file_path}.")
             raise
@@ -968,6 +997,9 @@ class MultiFormatReader(BaseReader):
         # Readers that declare file_parsers get a registry to find them.
         registry = ParserRegistry(self.file_parsers) if self.file_parsers else None
         skip_unsupported = self.kwargs.get("skip_unsupported", False)
+        self.parser_options = self.check_parser_options(
+            self.kwargs.get("parser_options")
+        )
         self.parsed = {}
         self.entries_by_name = {}
         self.eln_data = {}
