@@ -25,36 +25,34 @@ You will know
 
 ### Branching model
 
-`pynxtools` follows the same branching model as the core NOMAD packages.
+`pynxtools` uses a `develop` branch, a `main` branch and temporary release branches, like the core NOMAD packages.
+Unlike NOMAD, `develop` only receives squash merges. Nothing is merged back from a release branch or from `main` into `develop`.
 
 | Branch | Role |
 |---|---|
-| `develop` | Default branch. All regular development PRs target this branch. |
+| `develop` | Default branch. Every change lands here first, also fixes for a patch release. |
 | `main` | Released versions only. Only `release/*` branches are merged here, so its history is the release history. |
-| `release/vX.Y.Z` | Temporary release branch, created from `main`. It receives either all of `develop` or selected changes from it, and is then merged into `main` and back into `develop`. The version may carry a pre-release suffix, e.g. `release/vX.Y.Z-beta` or `release/vX.Y.Z-rc1`. |
+| `release/vX.Y.Z` | Temporary release branch. For a major or minor release, it is created from `develop`. For a patch release, it is created from `main` and receives selected changes from `develop`. It is merged into `main`. The version may carry a pre-release suffix, e.g. `release/vX.Y.Z-beta` or `release/vX.Y.Z-rc1`. |
 
 | Activity | Branch |
 |---|---|
-| Feature development | `develop` |
+| Feature development and bug fixes | `develop` |
 | PR review and integration | `develop` |
-| Selecting changes for a release | `release/vX.Y.Z` |
-| Release-specific bug fixes | `release/vX.Y.Z` |
+| Selecting fixes for a patch release | `release/vX.Y.Z` |
+| Version bump for a release | `release/vX.Y.Z` |
 | Published release history | `main` |
-| Bringing the release back into ongoing development | Merge `release/vX.Y.Z` into `develop` after every release |
 
 Each pair of branches uses one merge method:
 
 | From | Into | Merge method |
 |---|---|---|
 | Feature or fix branch | `develop` | Squash |
-| Fix branch | `release/vX.Y.Z` | Squash |
-| `develop` | `release/vX.Y.Z` | Merge commit (only when the release takes all of `develop`) |
+| `develop` | `release/vX.Y.Z` | Cherry-pick (patch release only) |
 | `release/vX.Y.Z` | `main` | Merge commit |
-| `release/vX.Y.Z` | `develop` | Merge commit |
 
-Squash merges give one commit per PR on `develop`, so a release can pick a change as a single commit.
-Merge commits into `main` and back into `develop` keep `main` an ancestor of `develop`.
-Because of this, the next release branch can take all of `develop` without conflicts.
+Squash merges give one commit per PR on `develop`, so a patch release can pick a change as a single commit.
+Because every change lands on `develop` first, `main` only contains changes that are also on `develop`, plus version bumps.
+A major or minor release relies on this rule: it replaces the content of `main` with the content of `develop` (see [Release workflow](#release-workflow)).
 
 The `Check if source is release/*` workflow
 ([`.github/workflows/check-source-is-release.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/check-source-is-release.yml))
@@ -319,27 +317,46 @@ AI tools may be used as a supplementary aid during code review, but final review
 
 ## Release workflow
 
-The same workflow applies to major, minor, and patch releases.
-Each release takes either all of `develop` or a selected subset of its changes.
+There are two kinds of release:
 
-1. Create the release branch from `main`:
+- **Major or minor release** (`vX.Y.0`): contains everything on `develop`. The release branch is created from `develop`.
+- **Patch release** (`vX.Y.Z`, `Z` > 0): contains only selected fixes. The release branch is created from `main`, which holds the last release, so unreleased work on `develop` stays out.
 
-    ```console
-    git fetch origin
-    git switch -c release/vX.Y.Z origin/main
-    ```
+Both kinds of release follow the same steps. Only step 1 differs.
 
-2. Bring the changes for this release onto the branch. Use one of the two options:
+1. Create the release branch:
 
-    === "All of develop"
+    === "Major or minor release"
 
-        Merge `develop` into the release branch:
+        Check that `main` contains no changes that are missing on `develop`.
+        The list must contain only version bumps and commits with a `(cherry picked from commit ...)` line:
 
         ```console
-        git merge origin/develop
+        git fetch origin
+        git log --no-merges --format='%h %s' origin/develop..origin/main
         ```
 
-    === "Selected changes"
+        If the list contains another change, bring it into `develop` first.
+        Then create the release branch from `develop` and record `main` as merged:
+
+        ```console
+        git switch -c release/vX.Y.0 origin/develop
+        git merge -s ours origin/main -m "Supersede main with vX.Y.0"
+        ```
+
+        `-s ours` keeps the files of `develop` unchanged. It only records `main` as a parent of the release branch.
+        Because of this, the release branch merges into `main` without conflicts, and `main` gets exactly the content of `develop`.
+        The release branch is never merged into `develop`, so this merge commit does not reach `develop`.
+
+        A major or minor release contains everything on `develop`.
+        Merge a feature into `develop` only when it can be released, or make sure that it is disabled by default.
+
+    === "Patch release"
+
+        ```console
+        git fetch origin
+        git switch -c release/vX.Y.Z origin/main
+        ```
 
         Add the label `release/vX.Y.Z` to each merged PR on `develop` that goes into the release.
         Then cherry-pick all labelled PRs in the order in which they were merged:
@@ -352,33 +369,28 @@ Each release takes either all of `develop` or a selected subset of its changes.
         ```
 
         Each PR into `develop` is squash-merged, so each PR is one commit.
-        `-x` adds the SHA of the original commit to each commit message.
+        `-x` adds the SHA of the original commit to each commit message. The check in the major or minor release step uses these lines.
         If a commit does not apply, `git cherry-pick` stops. Resolve the conflict, then run `git cherry-pick --continue`.
         A selected change can depend on a change that you did not select. CI on the release branch shows most of these cases.
 
-    !!! warning "Do not exclude changes with `git revert`"
-        Do not merge all of `develop` and then revert the changes that you want to leave out.
-        The merge back into `develop` (step 9) carries the revert with it and removes the change from `develop` too.
-        If a change is not ready for release, keep it on its feature branch until it is ready.
+    !!! warning "Every change lands on `develop` first"
+        Do not open a fix PR against a release branch. Merge the fix into `develop`, then cherry-pick it.
+        A change that exists only on a release branch is lost at the next major or minor release, because `-s ours` drops it.
 
-3. Push the release branch:
+2. Push the release branch:
 
     ```console
     git push -u origin release/vX.Y.Z
     ```
 
-4. Commit only release-specific changes on this branch (version bumps, changelog, last-minute bug fixes).
-   New features keep going into `develop`.
-5. Bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`).
+3. Commit only the version bump on this branch: bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`).
    The publish workflow fails if it differs from the tag.
-6. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
-7. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`
+4. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
+5. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`
    or if the tagged commit is not on that branch.
-8. Once CI passes and the release is published to PyPI, merge the PR with a merge commit.
-9. Open a PR from `release/vX.Y.Z` into `develop` and merge it with a merge commit.
-   Do this after every release, also if the release branch has no fixes of its own.
-   It brings the version bump and any fixes into `develop` and keeps `main` an ancestor of `develop`.
-10. Delete the `release/vX.Y.Z` branch.
+6. Once CI passes and the release is published to PyPI, merge the PR with a merge commit.
+   The tagged commit is then part of the history of `main`.
+7. Delete the `release/vX.Y.Z` branch.
 
 ## Troubleshooting
 
