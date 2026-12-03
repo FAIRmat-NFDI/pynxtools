@@ -281,11 +281,11 @@ def fill_from_config(
 
     optional_groups_to_remove: list[str] = []
     new_entry_dict = {}
+    # Process '!...' keys first. The order is the same for every entry,
+    # so sort only once.
+    sorted_keys = dict(sorted(config_dict.items(), key=dict_sort_key))
     for entry_name in entry_names:
         callbacks.entry_name = entry_name
-
-        # Process '!...' keys first
-        sorted_keys = dict(sorted(config_dict.items(), key=dict_sort_key))
         for key in sorted_keys:
             value = config_dict[key]
             key = key.replace("/ENTRY/", f"/ENTRY[{entry_name}]/")

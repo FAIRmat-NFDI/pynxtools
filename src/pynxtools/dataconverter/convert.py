@@ -10,6 +10,8 @@ import glob
 import importlib.util
 import logging
 import os
+from functools import cache
+from pathlib import Path
 
 import lxml.etree as ET
 import yaml
@@ -31,25 +33,33 @@ class ValidationFailed(Exception):
     pass
 
 
+@cache
 def get_reader(reader_name) -> BaseReader:
-    """Helper function to get the reader object from it's given name"""
-    path_prefix = (
-        f"{os.path.dirname(__file__)}{os.sep}" if os.path.dirname(__file__) else ""
-    )
-    path = os.path.join(path_prefix, "readers", reader_name, "reader.py")
-    spec = importlib.util.spec_from_file_location("reader.py", path)
-    try:
+    """
+    Find the reader class for ``reader_name``, e.g. ``"example"``.
+
+    Built-in readers (the folders in ``readers/``) come first, so a plugin
+    cannot replace them. Then come the readers that plugins register in the
+    ``pynxtools.reader`` entry point group. Each reader is loaded only once;
+    later calls return the same class from the cache.
+
+    Raises:
+        ValueError: If no reader has this name. The message lists the
+            available readers.
+    """
+    path = Path(__file__).parent / "readers" / reader_name / "reader.py"
+    if path.is_file():
+        spec = importlib.util.spec_from_file_location("reader.py", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)  # type: ignore[attr-defined]
-    except FileNotFoundError as exc:
-        # pylint: disable=unexpected-keyword-arg
-        importlib_module = entry_points(group="pynxtools.reader")
-        if importlib_module and reader_name in map(
-            lambda ep: ep.name, importlib_module
-        ):
-            return importlib_module[reader_name].load()
-        raise ValueError(f"The reader, {reader_name}, was not found.") from exc
-    return module.READER  # type: ignore[attr-defined]
+        return module.READER  # type: ignore[attr-defined]
+    for entry_point in entry_points(group="pynxtools.reader"):
+        if entry_point.name == reader_name:
+            return entry_point.load()
+    raise ValueError(
+        f"The reader, {reader_name}, was not found. Available readers: "
+        f"{', '.join(get_names_of_all_readers())}."
+    )
 
 
 def get_names_of_all_readers() -> list[str]:

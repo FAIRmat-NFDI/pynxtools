@@ -8,6 +8,7 @@
 
 import os
 import shutil
+from importlib.metadata import EntryPoint, EntryPoints
 from pathlib import Path
 
 import h5py
@@ -285,3 +286,69 @@ def test_skip_unsupported_option_is_passed_to_the_reader(monkeypatch, option, ex
 
     assert result.exit_code == 0, result.output
     assert passed.get("skip_unsupported") == expected
+
+
+@pytest.fixture
+def reader_cache():
+    """Empty the cache of get_reader before and after a test.
+
+    Without this, a reader that one test loaded would still be in the cache
+    in the next test.
+    """
+    dataconverter.get_reader.cache_clear()
+    yield
+    dataconverter.get_reader.cache_clear()
+
+
+@pytest.fixture
+def plugin_readers(monkeypatch):
+    """Pretend that plugins registered two readers.
+
+    "fake_plugin" is a new name. "example" has the name of a built-in reader
+    but points to another class, to check that the built-in reader wins.
+    """
+    plugins = EntryPoints(
+        [
+            EntryPoint(
+                name="fake_plugin",
+                value="pynxtools.dataconverter.readers.example.reader:ExampleReader",
+                group="pynxtools.reader",
+            ),
+            EntryPoint(
+                name="example",
+                value="pynxtools.dataconverter.readers.json_map.reader:JsonMapReader",
+                group="pynxtools.reader",
+            ),
+        ]
+    )
+    monkeypatch.setattr(dataconverter, "entry_points", lambda group: plugins)
+
+
+@pytest.mark.parametrize(
+    "reader_name, class_name",
+    [
+        pytest.param("json_map", "JsonMapReader", id="built-in"),
+        pytest.param("fake_plugin", "ExampleReader", id="plugin"),
+        pytest.param("example", "ExampleReader", id="built-in-wins-over-plugin"),
+    ],
+)
+def test_get_reader_finds_built_in_and_plugin_readers(
+    reader_cache, plugin_readers, reader_name, class_name
+):
+    """Built-in readers are found first, then readers from plugins."""
+    assert dataconverter.get_reader(reader_name).__name__ == class_name
+
+
+def test_get_reader_loads_each_reader_once(reader_cache):
+    """A second call returns the same class from the cache."""
+    assert dataconverter.get_reader("example") is dataconverter.get_reader("example")
+
+
+def test_get_reader_with_an_unknown_name_lists_the_readers(
+    reader_cache, plugin_readers
+):
+    """An unknown name gives an error that names the available readers."""
+    with pytest.raises(ValueError, match="was not found") as error_info:
+        dataconverter.get_reader("no_such_reader")
+    assert "json_map" in str(error_info.value)
+    assert "fake_plugin" in str(error_info.value)
