@@ -321,6 +321,28 @@ def fill_from_config(
     return new_entry_dict
 
 
+def _instance_names(key: str) -> tuple[str | None, tuple[str, ...]]:
+    """
+    Get the entry name and the instance names from a template key.
+
+    If a part of the key has a name in brackets, only that name is kept,
+    e.g. "INSTRUMENT[instrument]" gives "instrument". Other parts stay as
+    they are, e.g. "wavelength". A key that starts with "/ENTRY/" is for
+    all entries, so its entry name is None.
+
+    Example:
+        "/ENTRY[entry_1]/INSTRUMENT[instrument]/BEAM[beam_incident]/incident_wavelength"
+        gives ("entry_1", ("instrument", "beam_incident", "incident_wavelength")).
+    """
+    first, *rest = key.strip("/").split("/")
+    entry = re.fullmatch(r"ENTRY\[([^\]]+)\]", first)
+    names = []
+    for part in rest:
+        in_brackets = re.fullmatch(r"[^\[]*\[([^\]]+)\]", part)
+        names.append(in_brackets.group(1) if in_brackets else part)
+    return (entry.group(1) if entry else None), tuple(names)
+
+
 class MultiFormatReader(BaseReader):
     """
     Base class for readers that dispatch input files by extension and populate
@@ -690,7 +712,50 @@ class MultiFormatReader(BaseReader):
         if lookup in self.eln_data:
             return self.eln_data[lookup]
         # The value for all entries: "/ENTRY[entry_1]/title" -> "/ENTRY/title".
-        return self.eln_data.get(re.sub(r"^/ENTRY\[[^\]]+\]", "/ENTRY", lookup))
+        for_all_entries = re.sub(r"^/ENTRY\[[^\]]+\]", "/ENTRY", lookup)
+        if for_all_entries in self.eln_data:
+            return self.eln_data[for_all_entries]
+        # A path from "@eln:path" is used as it is, without guessing.
+        if path:
+            return None
+        return self.find_eln_by_instance_names(key)
+
+    def find_eln_by_instance_names(self, key: str) -> Any:
+        """
+        Find the ELN value whose key has the same instance names as ``key``.
+
+        In the ELN file, users write only instance names, e.g.
+        ``instrument: {beam_incident: {incident_wavelength: 532}}``. This gives
+        the key ``/ENTRY/instrument/beam_incident/incident_wavelength``. The config
+        key ``/ENTRY[entry]/INSTRUMENT[instrument]/BEAM[beam_incident]/incident_wavelength``
+        has the same instance names, so it finds this value.
+
+        This only works if the ELN file uses the same instance names as the
+        config file. If the reader creates instances while reading the data,
+        e.g. ``beam_1`` and ``beam_2``, the ELN file must use these names.
+
+        The value for this entry comes first, then the value for all entries.
+        Returns None if no key matches.
+
+        Raises:
+            ValueError: More than one ELN key matches.
+        """
+        entry, names = _instance_names(key)
+        # First the keys for this entry, then the keys for all entries (None).
+        for wanted_entry in (entry, None):
+            matches = [
+                eln_key
+                for eln_key in self.eln_data
+                if _instance_names(eln_key) == (wanted_entry, names)
+            ]
+            if len(matches) > 1:
+                raise ValueError(
+                    f"More than one ELN value fits {key}: {', '.join(matches)}. "
+                    "Use @eln:<path> in the config file to choose one."
+                )
+            if matches:
+                return self.eln_data[matches[0]]
+        return None
 
     def get_data_dims(self, key: str, path: str) -> list[str]:
         """
