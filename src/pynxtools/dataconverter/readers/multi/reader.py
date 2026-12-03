@@ -372,6 +372,9 @@ class MultiFormatReader(BaseReader):
     extensions: dict[str, Callable[[Any], dict]]
     # The config file to use if the user gives none and no file parser has one.
     default_config: ClassVar[Traversable | None] = None
+    # The default config for the files of each file parser, e.g.
+    # {VamasParser: files("pynxtools_xps") / "config" / "config_vms.json"}.
+    parser_configs: ClassVar[dict[type[FileParser], Traversable]] = {}
     kwargs: dict[str, Any] | None = None
     overwrite_keys: bool = True
     config_file: str | Path | Traversable | None = None
@@ -379,6 +382,33 @@ class MultiFormatReader(BaseReader):
     # Override in subclasses to control how handle_eln_file maps keys.
     CONVERT_DICT: dict[str, str] = {}
     REPLACE_NESTED: dict[str, str] = {}
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """
+        Check ``parser_configs`` when a reader class is defined.
+
+        Raises:
+            TypeError: If a parser in ``parser_configs``
+
+                - is not in ``file_parsers``, and is not a parent class of
+                  one of them;
+                - is a metadata parser. Metadata files only add values to
+                  the main files, and the config of the main files maps
+                  them too.
+        """
+        super().__init_subclass__(**kwargs)
+        for parser in cls.parser_configs:
+            if not any(issubclass(listed, parser) for listed in cls.file_parsers):
+                raise TypeError(
+                    f"{parser.__name__} is in parser_configs of {cls.__name__}, "
+                    "but not in its file_parsers."
+                )
+            if parser.role == "metadata":
+                raise TypeError(
+                    f"{parser.__name__} is a metadata parser, so it cannot have a "
+                    "config in parser_configs. The config of the main files "
+                    "maps the metadata too."
+                )
 
     def __init__(self, config_file: str | None = None):
         self.callbacks = ParseJsonCallbacks(
@@ -438,7 +468,7 @@ class MultiFormatReader(BaseReader):
 
     def set_config_file(self, file_path: str) -> dict[str, Any]:
         """
-        Remember a config file that the user gave as an input file.
+        Register a config file that the user gave as an input file.
 
         Readers use this method to read ``.json`` input files, for example
         ``self.extensions = {".json": self.set_config_file}``. Which config
@@ -456,20 +486,22 @@ class MultiFormatReader(BaseReader):
 
         The first of these wins:
 
-        1. the config file of the user (``-c`` or a ``.json`` input file);
-        2. the ``default_config`` of the parser that read the main files;
+        1. the config file provided by the user (``-c`` or a ``.json`` input file);
+        2. the config for the parser that read the main files, from
+           ``config_for_parser``;
         3. the ``default_config`` of the reader.
 
         Example: an XPS reader reads a ``.vms`` file, and the user gives no
-        config file. Then the ``default_config`` of the VMS parser is used.
+        config file. Then the config of the VMS parser in ``parser_configs``
+        is used.
 
-        If neither the reader nor its parsers have a ``default_config``,
+        If the reader has no config for its parsers and no ``default_config``,
         ``self.config_file`` stays as it is. So readers that choose the config
         file themselves, as all plugins do today, work as before.
 
         Raises:
             ValueError: The user gave two config files, or the main files
-                were read by parsers with different default configs.
+                need different configs.
             FileNotFoundError: The chosen config file does not exist.
         """
         # The config files of the user. The same file given twice is fine,
@@ -489,7 +521,10 @@ class MultiFormatReader(BaseReader):
         # The first default config found, with the name of its parser.
         parser_config: tuple[Traversable, str] | None = None
         for parser, probe in parsed_files:
-            default = type(parser).default_config
+            # Metadata files use the config of their main files.
+            if type(parser).role != "primary":
+                continue
+            default = self.config_for_parser(parser)
             if default is None:
                 continue
             files_per_config.setdefault(str(default), []).append(str(probe.path))
@@ -501,8 +536,9 @@ class MultiFormatReader(BaseReader):
                 for config, files in files_per_config.items()
             )
             raise ValueError(
-                "The input files need different default config files: "
-                f"{details}. Please give one config file with -c."
+                f"The files need different config files: {details}. "
+                "One conversion can use only one config file. Convert these "
+                "files separately, or give one config file for all of them with -c."
             )
 
         # Without any default config, keep self.config_file as it is. Then
@@ -511,7 +547,6 @@ class MultiFormatReader(BaseReader):
         if parser_config is None and reader_config is None:
             return
 
-        # Take the first one in the order of the docstring.
         config: str | Traversable
         if user_configs:
             config, owner = user_configs[0], "the user"
@@ -528,6 +563,25 @@ class MultiFormatReader(BaseReader):
             )
         logger.info(f"Using the config file {config} of {owner}.")
         self.config_file = config
+
+    def config_for_parser(self, parser: FileParser) -> Traversable | None:
+        """
+        Return the default config for the files that ``parser`` read.
+
+        By default, it looks up the class of ``parser`` in ``parser_configs``.
+        A subclass uses the config of its parent class, unless it has its own.
+        Returns None if there is no config for this parser.
+
+        Override this method if the parser alone is not enough to choose the config.
+        Example: the same parser reads STM and AFM files, and only the ELN
+        file says which one it is.
+        """
+        mro = type(parser).__mro__
+        matches = [cls for cls in self.parser_configs if isinstance(parser, cls)]
+        if not matches:
+            return None
+        # The closest class wins, e.g. the subclass before its parent class.
+        return self.parser_configs[min(matches, key=mro.index)]
 
     # ------------------------------------------------------------------
     # Hook methods — override in subclasses as needed.

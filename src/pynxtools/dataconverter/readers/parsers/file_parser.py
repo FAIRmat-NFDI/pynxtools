@@ -21,7 +21,6 @@ parser with ``compatible_primary`` can also create entries on its own.
 import inspect
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from importlib.resources.abc import Traversable
 from typing import Any, ClassVar, Literal
 
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
@@ -97,10 +96,6 @@ class FileParser(ABC):
             ``role``. Empty means none.
         supported_primary_versions: The versions of those primary parsers
             this parser works with. Empty means any version.
-        default_config: The config file to use for the files of this parser
-            if the user gives none. Only primary parsers can have one. Example:
-            ``files("pynxtools_xps") / "config" / "config_vms.json"``
-            (``files`` is from ``importlib.resources``).
     """
 
     supported_file_extensions: ClassVar[tuple[str, ...]] = ()
@@ -109,7 +104,6 @@ class FileParser(ABC):
     role: ClassVar[Literal["primary", "metadata"]] = "primary"
     compatible_primary: ClassVar[tuple[type["FileParser"], ...]] = ()
     supported_primary_versions: ClassVar[tuple[VersionRange, ...]] = ()
-    default_config: ClassVar[Traversable | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """
@@ -122,8 +116,7 @@ class FileParser(ABC):
                 strings;
             - ``role`` is not ``"primary"`` or ``"metadata"``;
             - ``role`` is ``"metadata"``, but ``compatible_primary`` is
-                empty;
-            - ``role`` is ``"metadata"``, but ``default_config`` is set.
+                empty.
         """
         super().__init_subclass__(**kwargs)
         for name in ("matches_file", "detect_version"):
@@ -150,12 +143,6 @@ class FileParser(ABC):
             raise TypeError(
                 f"{cls.__name__} is a metadata parser, so it must name the "
                 "parsers whose entries it adds to in compatible_primary."
-            )
-        if cls.role == "metadata" and cls.default_config is not None:
-            raise TypeError(
-                f"{cls.__name__} is a metadata parser, so it cannot have a "
-                "default_config. The config file is chosen by the parser of "
-                "the main file."
             )
 
     def __init__(self) -> None:

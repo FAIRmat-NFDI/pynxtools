@@ -524,25 +524,17 @@ def test_reader_without_parsers_uses_extensions(
 # Config file
 
 
-def with_default_config(parser, config):
-    """
-    Make a new parser that works like ``parser``, but has a default config.
-
-    Example: ``with_default_config(SpectrumParser, "spectrum.json")`` gives a
-    parser that reads spectrum files and uses ``spectrum.json`` by default.
-    The original ``SpectrumParser`` stays unchanged.
-    """
-    return type(parser.__name__, (parser,), {"default_config": config})
-
-
-def config_reader(*parsers, reader_config=None):
+def config_reader(*parsers, parser_configs=None, reader_config=None):
     """
     Make a test reader that uses the given parsers.
 
-    ``reader_config`` is the default config of the reader. A ``.json`` input
-    file is taken as a config file from the user.
+    ``parser_configs`` gives the default config for each parser, e.g.
+    ``{SpectrumParser: "spectrum.json"}``. ``reader_config`` is the default
+    config of the reader. A ``.json`` input file is taken as a config file
+    from the user.
     """
     reader = reader_with(*parsers)
+    type(reader).parser_configs = parser_configs or {}
     type(reader).default_config = reader_config
     reader.extensions = {".json": reader.set_config_file}
     return reader
@@ -570,13 +562,13 @@ def test_config_file_is_chosen_in_order(
     """
     for name in ("user.json", "parser.json", "reader.json"):
         (tmp_path / name).write_text("{}")
-    spectrum_parser = SpectrumParser
+    parser_configs = {}
     if parser_has_config:
-        spectrum_parser = with_default_config(SpectrumParser, tmp_path / "parser.json")
-
+        parser_configs = {SpectrumParser: tmp_path / "parser.json"}
     reader_config = tmp_path / "reader.json" if reader_has_config else None
-    reader = config_reader(spectrum_parser, reader_config=reader_config)
-
+    reader = config_reader(
+        SpectrumParser, parser_configs=parser_configs, reader_config=reader_config
+    )
     # Two main files read by the same parser need the same default config.
     paths = make_files(
         tmp_path,
@@ -642,7 +634,7 @@ def test_reader_without_default_configs_works_as_before(
         pytest.param(
             "different-parser-defaults",
             ValueError,
-            "different default config files: .*spectrum.json for .*a.txt; "
+            "need different config files: .*spectrum.json for .*a.txt; "
             ".*image.json for .*b.txt",
             id="different-parser-defaults",
         ),
@@ -667,8 +659,12 @@ def test_config_file_that_cannot_be_chosen_raises(tmp_path, case, error, message
         (tmp_path / name).write_text("{}")
     spectrum_config = "missing.json" if case == "missing-default" else "spectrum.json"
     reader = config_reader(
-        with_default_config(SpectrumParser, tmp_path / spectrum_config),
-        with_default_config(ImageParser, tmp_path / "image.json"),
+        SpectrumParser,
+        ImageParser,
+        parser_configs={
+            SpectrumParser: tmp_path / spectrum_config,
+            ImageParser: tmp_path / "image.json",
+        },
     )
     files = [("a.txt", ["SPECTRUM", "entry_1"])]
     if case == "different-parser-defaults":
@@ -681,3 +677,105 @@ def test_config_file_that_cannot_be_chosen_raises(tmp_path, case, error, message
 
     with pytest.raises(error, match=message):
         reader.read(template=Template(), file_paths=paths, **options)
+
+
+@pytest.mark.parametrize(
+    "parser_configs, parser, expected",
+    [
+        pytest.param(
+            {SpectrumParser: "spectrum.json"},
+            SpectrumParser,
+            "spectrum.json",
+            id="parser-in-mapping",
+        ),
+        pytest.param(
+            {HeaderParser: "header.json"},
+            SpectrumParser,
+            "header.json",
+            id="subclass-uses-config-of-parent",
+        ),
+        pytest.param(
+            {HeaderParser: "header.json", SpectrumParser: "spectrum.json"},
+            SpectrumParser,
+            "spectrum.json",
+            id="own-config-before-config-of-parent",
+        ),
+        pytest.param(
+            {SpectrumParser: "spectrum.json"},
+            ImageParser,
+            None,
+            id="parser-not-in-mapping",
+        ),
+    ],
+)
+def test_config_for_parser_looks_up_the_parser(parser_configs, parser, expected):
+    """
+    The reader finds the config of a parser in ``parser_configs``.
+
+    Example: with ``{HeaderParser: "header.json"}``, a ``SpectrumParser``
+    uses ``header.json``, because ``SpectrumParser`` is a ``HeaderParser``.
+    """
+    reader = config_reader(SpectrumParser, ImageParser, parser_configs=parser_configs)
+
+    assert reader.config_for_parser(parser()) == expected
+
+
+def test_config_for_parser_can_be_overridden(tmp_path):
+    """
+    A reader can override ``config_for_parser`` to choose the config itself.
+
+    Example: the same parser reads STM and AFM files, and only the ELN file
+    says which one it is. Here, the reader knows the technique and picks
+    ``afm.json``.
+    """
+    (tmp_path / "afm.json").write_text("{}")
+
+    class TechniqueReader(MultiFormatReader):
+        supported_nxdls = ["NXtest"]
+        file_parsers = [SpectrumParser]
+        technique = "afm"
+
+        def config_for_parser(self, parser):
+            return tmp_path / f"{self.technique}.json"
+
+    reader = TechniqueReader()
+    paths = make_files(tmp_path, [("a.txt", ["SPECTRUM", "entry_1"])])
+    reader.read(template=Template(), file_paths=paths)
+
+    assert os.path.basename(str(reader.config_file)) == "afm.json"
+
+
+@pytest.mark.parametrize(
+    "parser_configs, message",
+    [
+        pytest.param(
+            {ImageParser: "image.json"},
+            "ImageParser is in parser_configs of BadReader, but not in its "
+            "file_parsers",
+            id="parser-not-in-file-parsers",
+        ),
+        pytest.param(
+            {ResultsParser: "results.json"},
+            "ResultsParser is a metadata parser",
+            id="metadata-parser",
+        ),
+    ],
+)
+def test_parser_configs_must_fit_the_file_parsers(parser_configs, message):
+    """
+    A wrong ``parser_configs`` raises a TypeError when the reader is defined.
+
+    - Each parser in it must be in ``file_parsers``, or be a parent class of
+      one, e.g. ``HeaderParser`` for ``SpectrumParser``.
+    - Metadata parsers cannot have a config, because the config of the main
+      files maps the metadata too.
+    """
+    with pytest.raises(TypeError, match=message):
+        type(
+            "BadReader",
+            (MultiFormatReader,),
+            {
+                "file_parsers": [SpectrumParser, ResultsParser],
+                "parser_configs": parser_configs,
+            },
+        )
