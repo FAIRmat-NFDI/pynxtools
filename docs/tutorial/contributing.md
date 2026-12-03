@@ -32,7 +32,7 @@ You will know
 | `develop` | Default branch. All regular development PRs target this branch. |
 | `main` | Released versions only. Only `release/*` branches are merged here, so its history is the release history. |
 | `release/vX.Y.Z` | Temporary release branch. For a major or minor release, it is created from `develop`. For a patch release, it is created from `main` and receives selected changes from `develop`. It is merged into `main`. The version may carry a pre-release suffix, e.g. `release/vX.Y.Z-beta` or `release/vX.Y.Z-rc1`. |
-| `sync/vX.Y.Z` | Temporary branch that brings a release from `main` back into `develop`. |
+| `sync/vX.Y.Z` | Temporary branch that brings a release from `main` back into `develop`. It is created from `develop` and contains one merge commit of `main`. |
 
 | Activity | Branch |
 |---|---|
@@ -41,7 +41,7 @@ You will know
 | Selecting fixes for a patch release | `release/vX.Y.Z` |
 | Version bump for a release | `release/vX.Y.Z` |
 | Published release history | `main` |
-| Bringing the release back into ongoing development | `sync/vX.Y.Z`, merged into `develop` after every release |
+| Bringing the release back into ongoing development | `sync/vX.Y.Z`, pushed to `develop` after every release |
 
 Each pair of branches uses one merge method:
 
@@ -50,12 +50,12 @@ Each pair of branches uses one merge method:
 | Feature or fix branch | `develop` | Squash |
 | `develop` | `release/vX.Y.Z` | Cherry-pick (patch release only) |
 | `release/vX.Y.Z` | `main` | Merge commit |
-| `sync/vX.Y.Z` | `develop` | Merge commit |
+| `sync/vX.Y.Z` | `develop` | Fast-forward push by a repo admin |
 
-Squash merges create one commit per PR on `develop`, so a patch release can pick a change as a single commit. The merge commit from `sync/vX.Y.Z` brings the version bump in `CITATION.cff` and the release tag into the history of `develop`. Because of this, `CITATION.cff` on `develop` names the last release, and an installation from `develop` reports a version after the last release. It also keeps `main` an ancestor of `develop`, so the next release branch from `develop` merges into `main` without conflicts.
+Squash merges create one commit per PR on `develop`, so a patch release can pick a change as a single commit. The merge commit on `sync/vX.Y.Z` brings the version bump in `CITATION.cff` and the release tag into the history of `develop`. Because of this, `CITATION.cff` on `develop` names the last release, and an installation from `develop` reports a version after the last release. It also keeps `main` an ancestor of `develop`, so the next release branch from `develop` merges into `main` without conflicts.
 
-!!! warning "Merge commits into `develop` only from `sync/*`"
-    The branch protection of `develop` allows squash merges and merge commits, because it cannot restrict the merge method per source branch. Squash-merge every other PR into `develop`.
+!!! note "Linear history on `develop`"
+    The branch protection of `develop` requires linear history and allows only squash merges. The merge commit of a release is the one exception. A repo admin bypasses the branch protection and pushes it to `develop` as a fast-forward.
 
 The `Check if source is release/*` workflow
 ([`.github/workflows/check-source-is-release.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/check-source-is-release.yml))
@@ -381,19 +381,25 @@ Both kinds of release follow the same steps. Only step 1 differs.
 1. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
 1. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`or if the tagged commit is not on that branch.
 1. Once CI passes and the release is published to PyPI, merge the PR with a merge commit. `main` accepts no other merge method.
-1. Bring the release back into `develop`. The merge into `main` starts the `Sync main into develop` workflow ([`.github/workflows/sync-main-into-develop.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/sync-main-into-develop.yml)). It creates the `sync/vX.Y.Z` branch from `main`, merges `develop` into it, opens a PR into `develop` and starts the required checks on it.   Merge the PR with a **merge commit**, not a squash merge. A squash merge does not bring the release tag into the history of `develop`.
+1. Bring the release back into `develop`. The merge into `main` starts the `Sync main into develop` workflow ([`.github/workflows/sync-main-into-develop.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/sync-main-into-develop.yml)). It creates the `sync/vX.Y.Z` branch from `develop`, merges `main` into it with the message `Merge vX.Y.Z into develop`, opens a PR into `develop` and starts the required checks on it.
 
-    If the workflow fails because `develop` conflicts with `main`, create the sync branch by hand and resolve the conflict:
+    Do not merge the PR in the GitHub UI. A squash merge does not bring the release tag into the history of `develop`, and a merge commit adds a second merge commit. When the checks pass, a repo admin fast-forwards `develop` to the sync branch:
 
     ```console
     git fetch origin
-    git switch -c sync/vX.Y.Z origin/main
-    git merge origin/develop
-    git push -u origin sync/vX.Y.Z
-    gh pr create --base develop --head sync/vX.Y.Z --title "Sync vX.Y.Z into develop" --body ""
+    git push origin origin/sync/vX.Y.Z:refs/heads/develop
     ```
 
-    Conflicts can occur after a patch release, if `develop` changed the lines of a cherry-picked fix again.
+    GitHub then marks the PR as merged. If `develop` changed after the sync branch was created, the push is rejected. Create the sync branch again from the current `develop`, wait for the checks and push again:
+
+    ```console
+    git fetch origin
+    git switch -C sync/vX.Y.Z origin/develop
+    git merge --no-ff -m "Merge vX.Y.Z into develop" origin/main
+    git push --force-with-lease origin sync/vX.Y.Z
+    ```
+
+    Use the same commands if the workflow fails because `main` conflicts with `develop`. Resolve the conflict, commit, push and open the PR with `gh pr create --base develop --head sync/vX.Y.Z --title "Sync vX.Y.Z into develop" --body ""`. Conflicts can occur after a patch release, if `develop` changed the lines of a cherry-picked fix again.
 
 1. Delete the `release/vX.Y.Z` and `sync/vX.Y.Z` branches.
 
