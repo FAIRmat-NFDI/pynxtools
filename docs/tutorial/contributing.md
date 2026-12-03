@@ -365,7 +365,7 @@ Both kinds of release follow the same steps. Only step 1 differs.
         If a commit does not apply, `git cherry-pick` stops. Resolve the conflict, then run `git cherry-pick --continue`.
         A selected change can depend on a change that you did not select. When CI is run on the release branch, these cases should mostly be caught.
 
-        If an additional fix is needed, create a PR and it into `develop` first, then cherry-pick the squashed commit.
+        If an additional fix is needed, create a PR and merge it into `develop` first, then cherry-pick the squashed commit.
 
 1. Bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`), and commit it on the release branch.
    The publish workflow fails if the version differs from the tag.
@@ -379,7 +379,7 @@ Both kinds of release follow the same steps. Only step 1 differs.
     Release branches accept direct pushes, but no force-pushes.
 
 1. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
-1. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`or if the tagged commit is not on that branch.
+1. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z` or if the tagged commit is not on that branch.
 1. Once CI passes and the release is published to PyPI, merge the PR with a merge commit. `main` accepts no other merge method.
 1. Bring the release back into `develop`. The merge into `main` starts the `Sync main into develop` workflow ([`.github/workflows/sync-main-into-develop.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/sync-main-into-develop.yml)). It creates the `sync/vX.Y.Z` branch from `develop`, merges `main` into it with the message `Merge vX.Y.Z into develop`, opens a PR into `develop` and starts the required checks on it.
 
