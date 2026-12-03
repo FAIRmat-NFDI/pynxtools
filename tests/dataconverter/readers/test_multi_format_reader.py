@@ -317,23 +317,6 @@ def test_set_config_file_stores_path(tmp_path):
     assert reader.config_file == str(cfg)
 
 
-def test_set_config_file_warns_on_replacement(tmp_path, caplog):
-    """set_config_file logs a warning when a config file is already set."""
-    cfg1 = tmp_path / "c1.json"
-    cfg2 = tmp_path / "c2.json"
-    cfg1.write_text("{}")
-    cfg2.write_text("{}")
-
-    reader = _TrackedReader(_OrderTracker())
-    reader.set_config_file(str(cfg1))
-
-    with caplog.at_level(logging.WARNING, logger="pynxtools"):
-        reader.set_config_file(str(cfg2))
-
-    assert any("already set" in msg.lower() for msg in caplog.messages)
-    assert reader.config_file == str(cfg2)
-
-
 # ---------------------------------------------------------------------------
 # Extension dict isolation
 # ---------------------------------------------------------------------------

@@ -188,6 +188,34 @@ class SpectrumReader(MultiFormatReader):
         return ParsedData(data=data, metadata=metadata)
 ```
 
+### Choosing the config file
+
+After all files are read, the reader chooses the config file. The first of these wins:
+
+1. the config file you give, with `-c` or as a `.json` input file;
+2. the config for the parser that read the main files, from `parser_configs`;
+3. the `default_config` of the reader.
+
+The reader logs which config file it uses. If you give two config files, or your main files need different configs, the conversion stops with an error. Then convert the files separately, or give one config file for all of them with `-c`.
+
+A file parser knows nothing about NeXus, so the reader links its parsers to their configs in `parser_configs`. Use `importlib.resources`, so that the paths also work when the plugin is installed as a package:
+
+```python
+from importlib.resources import files
+
+
+class SpectrumReader(MultiFormatReader):
+    supported_nxdls = ["NXsimple"]
+    file_parsers = [SpectrumTextParser, SpectrumResultsParser]
+    parser_configs = {
+        SpectrumTextParser: files("pynxtools_spectrum") / "config" / "spectrum.json",
+    }
+```
+
+A subclass of a parser uses the config of its parent class, unless it has its own. Only parsers of main files can have a config: metadata files add values to the main files, and the config of the main files maps them too.
+
+If the parser alone is not enough to choose the config, override `config_for_parser`. For example, the same parser reads STM and AFM files, and only the ELN file says which one it is.
+
 ## Related pages
 
 - [How-tos > pynxtools > Write a file parser for your plugin](../../how-tos/pynxtools/write-a-file-parser.md)

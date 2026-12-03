@@ -11,6 +11,8 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from importlib.resources import as_file
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, ClassVar, Union
 
@@ -368,13 +370,45 @@ class MultiFormatReader(BaseReader):
     file_parsers: ClassVar[list[type[FileParser]]] = []
     # Type annotation only — each instance gets its own dict in __init__.
     extensions: dict[str, Callable[[Any], dict]]
+    # The config file to use if the user gives none and no file parser has one.
+    default_config: ClassVar[Traversable | None] = None
+    # The default config for the files of each file parser, e.g.
+    # {VamasParser: files("pynxtools_xps") / "config" / "config_vms.json"}.
+    parser_configs: ClassVar[dict[type[FileParser], Traversable]] = {}
     kwargs: dict[str, Any] | None = None
     overwrite_keys: bool = True
-    config_file: str | None = None
+    config_file: str | Path | Traversable | None = None
 
     # Override in subclasses to control how handle_eln_file maps keys.
     CONVERT_DICT: dict[str, str] = {}
     REPLACE_NESTED: dict[str, str] = {}
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """
+        Check ``parser_configs`` when a reader class is defined.
+
+        Raises:
+            TypeError: If a parser in ``parser_configs``
+
+                - is not in ``file_parsers``, and is not a parent class of
+                  one of them;
+                - is a metadata parser. Metadata files only add values to
+                  the main files, and the config of the main files maps
+                  them too.
+        """
+        super().__init_subclass__(**kwargs)
+        for parser in cls.parser_configs:
+            if not any(issubclass(listed, parser) for listed in cls.file_parsers):
+                raise TypeError(
+                    f"{parser.__name__} is in parser_configs of {cls.__name__}, "
+                    "but not in its file_parsers."
+                )
+            if parser.role == "metadata":
+                raise TypeError(
+                    f"{parser.__name__} is a metadata parser, so it cannot have a "
+                    "config in parser_configs. The config of the main files "
+                    "maps the metadata too."
+                )
 
     def __init__(self, config_file: str | None = None):
         self.callbacks = ParseJsonCallbacks(
@@ -384,6 +418,8 @@ class MultiFormatReader(BaseReader):
             dims=self.get_data_dims,
         )
         self.config_file = config_file
+        # The config files the user gave, with -c or as .json input files.
+        self.user_config_files: list[str | Path] = []
         self.config_dict: dict[str, Any] = {}
         self.eln_data: dict[str, Any] = {}
         self.parsed: dict[str, ParsedData] = {}
@@ -432,15 +468,120 @@ class MultiFormatReader(BaseReader):
 
     def set_config_file(self, file_path: str) -> dict[str, Any]:
         """
-        Register a JSON config file to drive ``@attrs``/``@data``/``@eln`` mapping.
+        Register a config file that the user gave as an input file.
 
-        If a config file was already set, a warning is logged and the new path
-        replaces the old one.
+        Readers use this method to read ``.json`` input files, for example
+        ``self.extensions = {".json": self.set_config_file}``. Which config
+        file is used in the end is decided later, in ``choose_config_file``.
         """
-        if self.config_file is not None:
-            logger.warning(f"Config file already set. Replaced by {file_path}.")
+        self.user_config_files.append(file_path)
         self.config_file = file_path
         return {}
+
+    def choose_config_file(
+        self, parsed_files: list[tuple[FileParser, FileProbe]]
+    ) -> None:
+        """
+        Choose the config file, after all files are read.
+
+        The first of these wins:
+
+        1. the config file provided by the user (``-c`` or a ``.json`` input file);
+        2. the config for the parser that read the main files, from
+           ``config_for_parser``;
+        3. the ``default_config`` of the reader.
+
+        Example: an XPS reader reads a ``.vms`` file, and the user gives no
+        config file. Then the config of the VMS parser in ``parser_configs``
+        is used.
+
+        If the reader has no config for its parsers and no ``default_config``,
+        ``self.config_file`` stays as it is. So readers that choose the config
+        file themselves, as all plugins do today, work as before.
+
+        Raises:
+            ValueError: The user gave two config files, or the main files
+                need different configs.
+            FileNotFoundError: The chosen config file does not exist.
+        """
+        # The config files of the user. The same file given twice is fine,
+        # also if it is written differently, e.g. "c.json" and "./c.json".
+        user_configs = list(
+            dict.fromkeys(os.path.realpath(f) for f in self.user_config_files)
+        )
+        if len(user_configs) > 1:
+            raise ValueError(
+                f"More than one config file was given: {', '.join(user_configs)}. "
+                "Please give only one."
+            )
+
+        # The default configs of the parsers that read the main files, each
+        # with the files that need it. Example: {"vms.json": ["a.vms", "b.vms"]}
+        files_per_config: dict[str, list[str]] = {}
+        # The first default config found, with the name of its parser.
+        parser_config: tuple[Traversable, str] | None = None
+        for parser, probe in parsed_files:
+            # Metadata files use the config of their main files.
+            if type(parser).role != "primary":
+                continue
+            default = self.config_for_parser(parser)
+            if default is None:
+                continue
+            files_per_config.setdefault(str(default), []).append(str(probe.path))
+            if parser_config is None:
+                parser_config = (default, type(parser).__name__)
+        if not user_configs and len(files_per_config) > 1:
+            details = "; ".join(
+                f"{config} for {', '.join(files)}"
+                for config, files in files_per_config.items()
+            )
+            raise ValueError(
+                f"The files need different config files: {details}. "
+                "One conversion can use only one config file. Convert these "
+                "files separately, or give one config file for all of them with -c."
+            )
+
+        # Without any default config, keep self.config_file as it is. Then
+        # readers that choose the config file themselves work as before.
+        reader_config = type(self).default_config
+        if parser_config is None and reader_config is None:
+            return
+
+        config: str | Traversable
+        if user_configs:
+            config, owner = user_configs[0], "the user"
+        elif parser_config is not None:
+            config, owner = parser_config
+        else:
+            assert reader_config is not None
+            config, owner = reader_config, type(self).__name__
+        # A user config is a path string, a default config is a Traversable.
+        # Both can tell if the file exists.
+        if not (Path(config) if isinstance(config, str) else config).is_file():
+            raise FileNotFoundError(
+                f"The config file {config} of {owner} does not exist."
+            )
+        logger.info(f"Using the config file {config} of {owner}.")
+        self.config_file = config
+
+    def config_for_parser(self, parser: FileParser) -> Traversable | None:
+        """
+        Return the default config for the files that ``parser`` read.
+
+        By default, it looks up the class of ``parser`` in ``parser_configs``.
+        A subclass uses the config of its parent class, unless it has its own.
+        Returns None if there is no config for this parser.
+
+        Override this method if the parser alone is not enough to choose the config.
+        Example: the same parser reads STM and AFM files, and only the ELN
+        file says which one it is.
+        """
+        mro = type(parser).__mro__
+        matches = [cls for cls in self.parser_configs if isinstance(parser, cls)]
+        if not matches:
+            return None
+        # The closest class wins, e.g. the subclass before its parent class.
+        return self.parser_configs[min(matches, key=mro.index)]
 
     # ------------------------------------------------------------------
     # Hook methods — override in subclasses as needed.
@@ -688,6 +829,10 @@ class MultiFormatReader(BaseReader):
         """
         self.kwargs = kwargs
         self.config_file = self.kwargs.get("config_file", self.config_file)
+        # A config given with -c is a config file of the user, too.
+        self.user_config_files = []
+        if self.kwargs.get("config_file") is not None:
+            self.user_config_files.append(self.kwargs["config_file"])
         self.overwrite_keys = self.kwargs.get("overwrite_keys", self.overwrite_keys)
 
         template = Template(template=template, overwrite_keys=self.overwrite_keys)
@@ -742,14 +887,18 @@ class MultiFormatReader(BaseReader):
             else:
                 self.parsed[name] = self.combine_entries(name, entries)
 
+        # Choose the config file, now that we know which parsers read the files.
+        self.choose_config_file(parsed_files)
+
         # 3. Static data not derived from input files.
         template.update(self.setup_template())
 
         # 4. Config file.
         if self.config_file is not None:
-            self.config_dict = parse_flatten_json(
-                self.config_file, create_link_dict=False
-            )
+            config = self.config_file
+            # as_file gives a real path, also for a config inside a package.
+            with as_file(Path(config) if isinstance(config, str) else config) as path:
+                self.config_dict = parse_flatten_json(path, create_link_dict=False)
 
         # 5. Post-processing.
         post_result = self.post_process()
