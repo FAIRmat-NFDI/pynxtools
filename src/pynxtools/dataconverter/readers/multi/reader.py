@@ -355,7 +355,7 @@ class MultiFormatReader(BaseReader):
 
     Built-in handlers (register in ``self.extensions`` to activate):
 
-    * ``handle_eln_file`` — reads ELN yaml files into ``self.eln_data``;
+    * ``handle_eln_file`` — parses ELN YAML files into ``self.eln_data``;
       respects ``CONVERT_DICT``, ``REPLACE_NESTED`` and ``ELN_IGNORE_KEYS``.
     * ``set_config_file`` — stores the path of a JSON config file.
 
@@ -462,13 +462,13 @@ class MultiFormatReader(BaseReader):
         """
         Read an ELN file into ``self.eln_data``.
 
-        The values are good for every entry: a key ``title`` in the file
+        The values apply to every entry: a key ``title`` in the file
         becomes ``/ENTRY/title``. A section ``ENTRY[my_entry]:`` in the file
         gives values for that one entry only, e.g. ``/ENTRY[my_entry]/title``.
 
         Dates become text, e.g. ``2024-05-01T10:00:00+00:00``. Keys in
         ``ELN_IGNORE_KEYS`` are skipped. ``CONVERT_DICT`` and ``REPLACE_NESTED``
-        rename keys, as before.
+        rename keys.
 
         Several ELN files are merged. If two files give different values for
         the same key, a ValueError is raised.
@@ -477,6 +477,9 @@ class MultiFormatReader(BaseReader):
         with open(file_path, encoding="utf-8") as file:
             raw = yaml.safe_load(file) or {}
         self.eln_raw[file_path] = raw
+        # An empty ELN file has no values to add.
+        if not raw:
+            return {}
 
         # Turn the nested yaml into flat keys, e.g. {"sample": {"name": "Si"}}
         # becomes {"/ENTRY/sample/name": "Si"}. "unit" becomes "@units".
@@ -504,21 +507,6 @@ class MultiFormatReader(BaseReader):
             self.eln_data[key] = value
             self.eln_files_by_key[key] = file_path
         return {}
-
-    def eln_post_process(self, eln_data: dict[str, Any]) -> dict[str, Any]:
-        """
-        Change the ELN data after all ELN files are read.
-
-        Override this for changes that only one plugin needs, e.g. turn a
-        chemical formula into a list of atom types. By default nothing changes.
-
-        Args:
-            eln_data: The ELN data of all ELN files, as in ``self.eln_data``.
-
-        Returns:
-            The changed ELN data.
-        """
-        return eln_data
 
     def set_config_file(self, file_path: str) -> dict[str, Any]:
         """
@@ -940,10 +928,6 @@ class MultiFormatReader(BaseReader):
                 logger.warning(f"File {file_path} does not exist, ignoring entry.")
                 continue
             template.update(handlers[suffix](file_path))
-
-        # When all files are read, let the plugin change the ELN data.
-        if self.eln_data:
-            self.eln_data = self.eln_post_process(self.eln_data)
 
         # When all files are read, add the metadata files to their main files.
         self.add_metadata(parsed_files, skip_unsupported)

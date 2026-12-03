@@ -32,6 +32,10 @@ class ElnReader(MultiFormatReader):
         }
 
 
+# The sample is Si in every entry, except in entry_2, where it is Ge.
+SI_AND_GE = "sample:\n  name: Si\nENTRY[entry_2]:\n  sample:\n    name: Ge"
+
+
 def write_eln(tmp_path, name, text):
     """Write the text into a file in tmp_path and return the file path."""
     path = tmp_path / name
@@ -51,6 +55,30 @@ def write_eln(tmp_path, name, text):
             "",
             "B",
             id="value-for-one-entry-comes-first",
+        ),
+        pytest.param(
+            "title: A\nENTRY[entry_1]/title: B",
+            "/ENTRY[entry_1]/title",
+            "",
+            "B",
+            id="flat-key-for-one-entry",
+        ),
+        pytest.param(
+            SI_AND_GE,
+            "/ENTRY[entry]/sample/name",
+            "",
+            "Si",
+            id="entry-without-own-value",
+        ),
+        pytest.param(
+            SI_AND_GE, "/ENTRY/sample/name", "", "Si", id="key-for-all-entries"
+        ),
+        pytest.param(
+            SI_AND_GE,
+            "/ENTRY[entry_2]/sample/name",
+            "",
+            "Ge",
+            id="entry-with-its-own-value",
         ),
         pytest.param(
             "ENTRY[entry_2]:\n  title: B",
@@ -172,20 +200,21 @@ def test_several_eln_files(tmp_path, first, second, expected):
     assert list(reader.eln_raw) == [first_path, second_path]
 
 
-def test_eln_post_process_runs_once_after_all_eln_files(tmp_path):
-    """A plugin can change the ELN data with eln_post_process.
+def test_post_process_can_change_the_eln_data(tmp_path):
+    """A plugin can change the ELN data in post_process.
 
-    The hook runs once, after all ELN files are read, so it sees the values
-    of all files. What it returns is used to fill the template.
+    post_process runs once, after all ELN files are read, so it sees the
+    values of all files. The changed ELN data is used to fill the template.
     """
-    # Remember what the hook was called with.
+    # Remember the ELN data that post_process saw.
     calls = []
 
     class PostProcessReader(ElnReader):
-        def eln_post_process(self, eln_data):
-            calls.append(dict(eln_data))
+        def post_process(self):
+            calls.append(dict(self.eln_data))
             # Add a value that is not in any ELN file.
-            return {**eln_data, "/ENTRY/notes": "added by the plugin"}
+            self.eln_data["/ENTRY/notes"] = "added by the plugin"
+            return {}
 
     config = tmp_path / "config.json"
     config.write_text(
