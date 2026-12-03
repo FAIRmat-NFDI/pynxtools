@@ -126,7 +126,7 @@ An ELN file is a YAML file where users add information that is not in the measur
 
 If nothing is found and the config has a bare `@eln` (without a path), it compares the instance names. Users often write only instance names in the ELN file, for example `instrument: {beam_incident: {incident_wavelength: 532}}`, which gives `/ENTRY/instrument/beam_incident/incident_wavelength`. The config key `/ENTRY[entry]/INSTRUMENT[instrument]/BEAM[beam_incident]/incident_wavelength` has the same instance names (`instrument`, `beam_incident`, `incident_wavelength`), so it finds this value. If two ELN keys have the same instance names, the conversion stops with a `ValueError`. Then write the path with `@eln:<path>` in the config file.
 
-This only works if the ELN file uses the same instance names as the NeXus file. Most configs write the instance names, like `beam_incident` above. If the reader makes the names while reading the data, for example `beam_1` and `beam_2` for each beam in the measurement file, the ELN file must use these names too.
+This only works if the ELN file uses the same instance names as the config file. Most configs write the instance names, like `beam_incident` above. If the reader creates instances while reading the data, for example, `beam_1` and `beam_2` for each beam in the measurement file, the ELN file must use these names too.
 
 To change the ELN data in your plugin, change `self.eln_data` in `post_process`. It runs once, after all files are read and before the config file fills the template. This example adds the list of atom types from a chemical formula:
 

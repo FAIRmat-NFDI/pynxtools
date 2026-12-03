@@ -321,7 +321,7 @@ def fill_from_config(
     return new_entry_dict
 
 
-def instance_names(key: str) -> tuple[str | None, tuple[str, ...]]:
+def _instance_names(key: str) -> tuple[str | None, tuple[str, ...]]:
     """
     Get the entry name and the instance names from a template key.
 
@@ -731,7 +731,7 @@ class MultiFormatReader(BaseReader):
         has the same instance names, so it finds this value.
 
         This only works if the ELN file uses the same instance names as the
-        NeXus file. If the reader makes the names while reading the data,
+        config file. If the reader creates instances while reading the data,
         e.g. ``beam_1`` and ``beam_2``, the ELN file must use these names.
 
         The value for this entry comes first, then the value for all entries.
@@ -740,13 +740,13 @@ class MultiFormatReader(BaseReader):
         Raises:
             ValueError: More than one ELN key matches.
         """
-        entry, names = instance_names(key)
+        entry, names = _instance_names(key)
         # First the keys for this entry, then the keys for all entries (None).
         for wanted_entry in (entry, None):
             matches = [
                 eln_key
                 for eln_key in self.eln_data
-                if instance_names(eln_key) == (wanted_entry, names)
+                if _instance_names(eln_key) == (wanted_entry, names)
             ]
             if len(matches) > 1:
                 raise ValueError(

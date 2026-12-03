@@ -274,6 +274,34 @@ BEAM_WAVELENGTH = (
             id="value-for-this-entry-comes-first",
         ),
         pytest.param(
+            SI_AND_GE,
+            "/ENTRY[entry]/SAMPLE[sample]/name",
+            "",
+            "Si",
+            id="entry-without-own-value",
+        ),
+        pytest.param(
+            SI_AND_GE,
+            "/ENTRY/SAMPLE[sample]/name",
+            "",
+            "Si",
+            id="key-for-all-entries",
+        ),
+        pytest.param(
+            SI_AND_GE,
+            "/ENTRY[entry_2]/SAMPLE[sample]/name",
+            "",
+            "Ge",
+            id="entry-with-its-own-value",
+        ),
+        pytest.param(
+            "INSTRUMENT[instrument]:\n  beam_incident:\n    incident_wavelength: 532",
+            BEAM_WAVELENGTH,
+            "",
+            532,
+            id="concept-name-in-the-eln-file",
+        ),
+        pytest.param(
             "instrument:\n  beam_incident:\n    incident_wavelength:\n"
             "      value: 532\n      unit: nm",
             f"{BEAM_WAVELENGTH}/@units",
