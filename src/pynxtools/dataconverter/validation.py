@@ -5,7 +5,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 DEBUG_VALIDATION = False
-import copy
 import os
 import re
 from collections import defaultdict
@@ -1264,7 +1263,10 @@ def validate_dict_against(
         if not isinstance(keys, dict):
             return keys
 
-        resolved_keys = copy.deepcopy(keys)
+        # Only keys of this level are replaced, added or removed below, so a shallow copy
+        # keeps `keys` unchanged; a deep copy would also copy every array of the subtree,
+        # once per group level.
+        resolved_keys = dict(keys)
         for key, value in keys.copy().items():
             if isinstance(value, dict) and "link" in value:
                 link_value = value["link"]

@@ -6,6 +6,7 @@
 
 import logging
 import os
+import tracemalloc
 from collections.abc import Mapping
 
 import h5py
@@ -2451,6 +2452,31 @@ def test_validate_data_dict(data_dict, error_messages, caplog, request):
             assert len(caplog.records) == len(error_messages)
             for expected_message, rec in zip(error_messages, caplog.records):
                 assert expected_message == format_error_message(rec.message)
+
+
+def test_validation_does_not_copy_large_arrays():
+    """Validation must not copy the arrays of the template (it used to copy them once per group level)."""
+    data = np.zeros(2_000_000)  # 16 MB
+    data_dict = Template(TEMPLATE)
+    data_dict["optional"]["/ENTRY[my_entry]/NXODD_name[nxodd_name]/float_value"] = data
+
+    was_tracing = tracemalloc.is_tracing()
+    if not was_tracing:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        start = tracemalloc.get_traced_memory()[0]
+        assert validate_dict_against("NXtest", data_dict)
+        peak = tracemalloc.get_traced_memory()[1] - start
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+
+    assert peak < data.nbytes / 2
+    assert (
+        data_dict["optional"]["/ENTRY[my_entry]/NXODD_name[nxodd_name]/float_value"]
+        is data
+    )
 
 
 def test_missing_required_indices_of_named_axis(caplog):
