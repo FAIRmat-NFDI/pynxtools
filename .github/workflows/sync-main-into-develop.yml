@@ -1,0 +1,57 @@
+name: Sync main into develop
+
+# After a release is merged into `main`, open a PR that merges `main` back into `develop`.
+# The PR brings the version bump in CITATION.cff and the release tag into `develop`.
+# Commits pushed with GITHUB_TOKEN start no workflows, so this workflow starts the required
+# checks on the sync branch through `workflow_dispatch`.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+env:
+  REQUIRED_WORKFLOWS: pytest.yml pylint.yml spellcheck.yaml
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Create the sync branch and PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^version: *//p' CITATION.cff)"
+          branch="sync/v${version}"
+
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "::notice::Branch ${branch} exists already. Nothing to do."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch" origin/main
+          if ! git merge --no-edit origin/develop; then
+            git merge --abort
+            echo "::error::Merging develop into main conflicts. Create ${branch} by hand, see the release workflow in docs/tutorial/contributing.md."
+            exit 1
+          fi
+          git push origin "$branch"
+
+          gh pr create --base develop --head "$branch" \
+            --title "Sync v${version} into develop" \
+            --body "Brings release v${version} from \`main\` back into \`develop\`. Merge this PR with a **merge commit**, not a squash merge."
+
+          for workflow in $REQUIRED_WORKFLOWS; do
+            gh workflow run "$workflow" --ref "$branch"
+          done

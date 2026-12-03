@@ -387,7 +387,12 @@ Both kinds of release follow the same steps. Only step 1 differs.
 5. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`
    or if the tagged commit is not on that branch.
 6. Once CI passes and the release is published to PyPI, merge the PR with a merge commit. `main` accepts no other merge method.
-7. Bring the release back into `develop`:
+7. Bring the release back into `develop`. The merge into `main` starts the `Sync main into develop` workflow
+   ([`.github/workflows/sync-main-into-develop.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/sync-main-into-develop.yml)).
+   It creates `sync/vX.Y.Z` from `main`, merges `develop` into it, opens a PR into `develop` and starts the required checks on it.
+   Merge the PR with a **merge commit**, not a squash merge. A squash merge does not bring the release tag into the history of `develop`.
+
+    If the workflow fails because `develop` conflicts with `main`, create the sync branch by hand and resolve the conflict:
 
     ```console
     git fetch origin
@@ -397,9 +402,7 @@ Both kinds of release follow the same steps. Only step 1 differs.
     gh pr create --base develop --head sync/vX.Y.Z --title "Sync vX.Y.Z into develop" --body ""
     ```
 
-    `git merge origin/develop` makes the branch up to date with `develop`, which the branch protection requires.
-    If it stops with a conflict, resolve it on `sync/vX.Y.Z`. Conflicts can occur after a patch release, if `develop` changed the lines of a cherry-picked fix again.
-    Merge the PR with a **merge commit**, not a squash merge. A squash merge does not bring the release tag into the history of `develop`.
+    Conflicts can occur after a patch release, if `develop` changed the lines of a cherry-picked fix again.
 
 8. Delete the `release/vX.Y.Z` and `sync/vX.Y.Z` branches.
 

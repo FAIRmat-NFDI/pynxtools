@@ -3,6 +3,7 @@ name: Spell Check
 on:
   pull_request:
     branches: [main, develop, 'release/**']
+  workflow_dispatch:
 
 jobs:
   spellcheck:
