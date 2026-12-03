@@ -52,14 +52,10 @@ Each pair of branches uses one merge method:
 | `release/vX.Y.Z` | `main` | Merge commit |
 | `sync/vX.Y.Z` | `develop` | Merge commit |
 
-Squash merges give one commit per PR on `develop`, so a patch release can pick a change as a single commit.
-The merge commit from `sync/vX.Y.Z` brings the version bump in `CITATION.cff` and the release tag into the history of `develop`.
-Because of this, `CITATION.cff` on `develop` names the last release, and an installation from `develop` reports a version after the last release.
-It also keeps `main` an ancestor of `develop`, so the next release branch from `develop` merges into `main` without conflicts.
+Squash merges create one commit per PR on `develop`, so a patch release can pick a change as a single commit. The merge commit from `sync/vX.Y.Z` brings the version bump in `CITATION.cff` and the release tag into the history of `develop`. Because of this, `CITATION.cff` on `develop` names the last release, and an installation from `develop` reports a version after the last release. It also keeps `main` an ancestor of `develop`, so the next release branch from `develop` merges into `main` without conflicts.
 
 !!! warning "Merge commits into `develop` only from `sync/*`"
-    The branch protection of `develop` allows squash merges and merge commits, because it cannot restrict the merge method per source branch.
-    Squash-merge every other PR into `develop`.
+    The branch protection of `develop` allows squash merges and merge commits, because it cannot restrict the merge method per source branch. Squash-merge every other PR into `develop`.
 
 The `Check if source is release/*` workflow
 ([`.github/workflows/check-source-is-release.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/check-source-is-release.yml))
@@ -357,7 +353,7 @@ Both kinds of release follow the same steps. Only step 1 differs.
             --format='%h %s' origin/main...origin/develop
         ```
 
-        Each PR into `develop` is squash-merged, so each line is one PR.
+        Each PR into `develop` is squash-merged, so each line will show one PR.
         `--cherry-pick` hides changes that an earlier release already picked.
         Select the fixes for this release and cherry-pick them in the order of the list:
 
@@ -367,15 +363,14 @@ Both kinds of release follow the same steps. Only step 1 differs.
 
         `-x` adds the SHA of the original commit to each commit message.
         If a commit does not apply, `git cherry-pick` stops. Resolve the conflict, then run `git cherry-pick --continue`.
-        A selected change can depend on a change that you did not select. CI on the release branch shows most of these cases.
+        A selected change can depend on a change that you did not select. When CI is run on the release branch, these cases should mostly be caught.
 
-        Merge a fix into `develop` first, then cherry-pick it.
-        A fix that you commit only on the release branch reaches `develop` through the sync in step 7.
+        If an additional fix is needed, create a PR and it into `develop` first, then cherry-pick the squashed commit.
 
-2. Bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`), and commit it on the release branch.
+1. Bump `version` in `CITATION.cff` to `X.Y.Z`, including any pre-release suffix (e.g. `0.1.2-rc1` for the tag `v0.1.2-rc1`), and commit it on the release branch.
    The publish workflow fails if the version differs from the tag.
 
-3. Push the release branch:
+1. Push the release branch:
 
     ```console
     git push -u origin release/vX.Y.Z
@@ -383,14 +378,10 @@ Both kinds of release follow the same steps. Only step 1 differs.
 
     Release branches accept direct pushes, but no force-pushes.
 
-4. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
-5. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`
-   or if the tagged commit is not on that branch.
-6. Once CI passes and the release is published to PyPI, merge the PR with a merge commit. `main` accepts no other merge method.
-7. Bring the release back into `develop`. The merge into `main` starts the `Sync main into develop` workflow
-   ([`.github/workflows/sync-main-into-develop.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/sync-main-into-develop.yml)).
-   It creates `sync/vX.Y.Z` from `main`, merges `develop` into it, opens a PR into `develop` and starts the required checks on it.
-   Merge the PR with a **merge commit**, not a squash merge. A squash merge does not bring the release tag into the history of `develop`.
+1. Open a PR from `release/vX.Y.Z` into `main`. List the PRs that the release contains in its description. Do not merge yet!
+1. Create a GitHub release with the tag `vX.Y.Z` and select `release/vX.Y.Z` as its target branch. The publish workflow refuses to upload to PyPI if the release does not target `release/vX.Y.Z`or if the tagged commit is not on that branch.
+1. Once CI passes and the release is published to PyPI, merge the PR with a merge commit. `main` accepts no other merge method.
+1. Bring the release back into `develop`. The merge into `main` starts the `Sync main into develop` workflow ([`.github/workflows/sync-main-into-develop.yml`](https://github.com/FAIRmat-NFDI/pynxtools/blob/develop/.github/workflows/sync-main-into-develop.yml)). It creates the `sync/vX.Y.Z` branch from `main`, merges `develop` into it, opens a PR into `develop` and starts the required checks on it.   Merge the PR with a **merge commit**, not a squash merge. A squash merge does not bring the release tag into the history of `develop`.
 
     If the workflow fails because `develop` conflicts with `main`, create the sync branch by hand and resolve the conflict:
 
@@ -404,7 +395,7 @@ Both kinds of release follow the same steps. Only step 1 differs.
 
     Conflicts can occur after a patch release, if `develop` changed the lines of a cherry-picked fix again.
 
-8. Delete the `release/vX.Y.Z` and `sync/vX.Y.Z` branches.
+1. Delete the `release/vX.Y.Z` and `sync/vX.Y.Z` branches.
 
 ## Troubleshooting
 
