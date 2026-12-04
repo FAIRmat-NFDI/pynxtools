@@ -678,12 +678,15 @@ class MultiFormatReader(BaseReader):
         """
         return {}
 
-    def current_entry(self) -> ParsedData | None:
+    def current_parsed_entry(self) -> ParsedData | None:
         """
-        Return what the file parsers read for the entry that is being filled.
+        Return the parsed entry for the NeXus entry that is being filled.
 
-        While the template is filled, ``self.callbacks.entry_name`` names the
-        entry, e.g. ``entry_1``. Returns None if no file parser reads this entry.
+        A parsed entry is one ``ParsedData``: what the file parsers read for
+        one NeXus entry. ``self.parsed`` maps NeXus entry names to them, e.g.
+        ``{"entry_1": ParsedData(...)}``. While the template is filled,
+        ``self.callbacks.entry_name`` names the NeXus entry, e.g. ``entry_1``.
+        Returns None if no file parser read anything for this NeXus entry.
         """
         return self.parsed.get(self.callbacks.entry_name)
 
@@ -691,30 +694,34 @@ class MultiFormatReader(BaseReader):
         """
         Return the metadata value for an ``@attrs:<path>`` token.
 
-        By default, it looks in what the file parsers read for this entry, see
+        By default, it looks in the parsed entry of this NeXus entry, see
         ``ParsedData.get_metadata``: first the exact key, then a key that ends
         with ``/<path>``. For example, ``@attrs:energy/@units`` also finds
         ``instrument/analyser/energy/@units``. Empty values give None.
 
-        Readers without file parsers override this method.
+        Readers without file parsers override this method. To add your own
+        lookup instead, call ``super().get_attr(key, path)`` first and use
+        your own code only if it returns None.
         """
-        entry = self.current_entry()
-        return entry.get_metadata(path) if entry is not None else None
+        parsed_entry = self.current_parsed_entry()
+        return parsed_entry.get_metadata(path) if parsed_entry is not None else None
 
     def get_data(self, key: str, path: str) -> Any:
         """
         Return the data for an ``@data:<path>`` token.
 
         By default, it returns the array that the file parsers stored under
-        ``path`` for this entry, see ``ParsedData.get_data``. An
-        ``xarray.DataArray`` is returned as a plain numpy array, because the
-        validation only checks and converts numpy arrays. Returns None if
-        there is none.
+        ``path`` in the parsed entry of this NeXus entry, see
+        ``ParsedData.get_data``. An ``xarray.DataArray`` is returned as a
+        plain numpy array, because the validation only checks and converts
+        numpy arrays. Returns None if there is none.
 
-        Readers without file parsers override this method.
+        Readers without file parsers override this method. To add your own
+        lookup instead, call ``super().get_data(key, path)`` first and use
+        your own code only if it returns None.
         """
-        entry = self.current_entry()
-        value = entry.get_data(path) if entry is not None else None
+        parsed_entry = self.current_parsed_entry()
+        value = parsed_entry.get_data(path) if parsed_entry is not None else None
         # Example: xr.DataArray([1, 2]) becomes np.array([1, 2]).
         return value.values if isinstance(value, xr.DataArray) else value
 
@@ -782,12 +789,13 @@ class MultiFormatReader(BaseReader):
 
     def get_data_dims(self, key: str, path: str) -> list[str]:
         """
-        Find the names that replace ``*`` in a config line.
+        Find the names that replace ``*`` in a config key.
 
-        Example: the config line ``"/ENTRY/data/AXISNAME[*]": "@data:*.values"``
-        should write one axis for each data key that ends with ``.values``. If
-        this entry has the data keys ``energy.values`` and ``angle.values``,
-        this returns ``["energy", "angle"]``, and the line becomes
+        Example: the config key ``"/ENTRY/data/AXISNAME[*]"`` with the value
+        ``"@data:*.values"`` should write one axis for each data key that ends
+        with ``.values``. If the parsed entry has the data keys
+        ``energy.values`` and ``angle.values``, this returns
+        ``["energy", "angle"]``, and the config key becomes
         ``AXISNAME[energy]`` and ``AXISNAME[angle]``.
 
         ``path`` is the config value, e.g. ``"@data:*.values"``. ``@data:``
@@ -798,8 +806,8 @@ class MultiFormatReader(BaseReader):
         options, the first option with a ``*`` is used. Returns ``[]`` if
         nothing fits.
         """
-        entry = self.current_entry()
-        if entry is None:
+        parsed_entry = self.current_parsed_entry()
+        if parsed_entry is None:
             return []
         values: list[Any] = path if isinstance(path, list) else [path]
         if isinstance(path, str):
@@ -817,9 +825,9 @@ class MultiFormatReader(BaseReader):
             # A "!" in front marks a required value, e.g. "!@data:*.values".
             prefix, _, pattern = value.lstrip("!").partition(":")
             if prefix == "@data":
-                keys, front = list(entry.data), ""
+                keys, front = list(parsed_entry.data), ""
             elif prefix == "@attrs":
-                keys, front = list(entry.metadata), "(?:.*/)?"
+                keys, front = list(parsed_entry.metadata), "(?:.*/)?"
             else:
                 continue
             # "lens/*/voltage" becomes the pattern "lens/([^/]+)/voltage".

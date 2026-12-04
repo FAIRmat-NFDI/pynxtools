@@ -190,8 +190,8 @@ You don't need to write anything else. When you convert, the reader:
 
 1. Finds the right parser for each input file, and lets it read the file. Only the `.json` config file is read by its handler in `self.extensions`.
 2. Adds the metadata files to their main files, once all files are read. In this example, the values of the results file end up in the entry of the spectrum file. The order of the input files does not matter.
-3. Stores the entries in `self.parsed`, by entry name, and writes one NeXus entry for each of them.
-4. Fills the template from the config file. `@attrs`, `@data` and `*` take their values from the entry that is being filled, so you don't need your own `get_attr`, `get_data` or `get_data_dims`.
+3. Stores what the parsers read in `self.parsed`, a dict `{entry name: ParsedData}`. One `ParsedData` is called a *parsed entry*. The reader writes one NeXus entry for each parsed entry.
+4. Fills the template from the config file. `@attrs`, `@data` and `*` take their values from the parsed entry of the NeXus entry that is being filled. `get_attr`, `get_data` and `get_data_dims` do this by default, so you don't need to write them. You can still override them, or extend them with your own lookups, see [Learn > pynxtools > The MultiFormatReader as a reader superclass](../../learn/pynxtools/multi-format-reader.md#extend-the-default-lookups).
 
 In the config file, you can then use the values with `@data:counts`, `@attrs:instrument/vendor` or `@attrs:results/C`.
 
