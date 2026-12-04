@@ -253,9 +253,11 @@ dataconverter:
     remove_align: false
 ```
 
-Text from the command line is turned into the type of the option if that is `bool`, `int` or `float`. For example, `false`, `no` and `0` become `False`.
+Older params files have parser options at the top level, next to `reader` and `nxdl`, for example `remove_align: false`. This still works if a parser of the reader knows the option, but it is deprecated and gives a warning. If an option is in both places, the value in `parser-options` is used.
 
-The reader gives each parser only the options in its own `options_schema`. An option that no parser of the reader knows stops the conversion with an error that lists the known options, so a typo does not go unnoticed. A parser without `options_schema` gets no options from the reader.
+Text from the command line is turned into the type of the option if that is `bool`, `int` or `float`. For example, `false`, `no`, and `off` become `False`.
+
+The reader gives each parser only the options in its own `options_schema`. An option that no parser of the reader knows stops the conversion with an error that lists the known options and suggests the closest one, so a typo does not go unnoticed. A parser without `options_schema` gets no options from the reader.
 
 ## Related pages
 

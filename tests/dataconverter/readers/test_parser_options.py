@@ -103,6 +103,11 @@ SPECTRUM_DEFAULTS = {
             id="bool-text-in-any-case",
         ),
         pytest.param(
+            {"remove_align": "off"},
+            {**SPECTRUM_DEFAULTS, "remove_align": False},
+            id="on-and-off-are-bools-too",
+        ),
+        pytest.param(
             {"label": "123"},
             {**SPECTRUM_DEFAULTS, "label": "123"},
             id="text-option-stays-text",
@@ -122,7 +127,7 @@ def test_options_are_filled_with_defaults_and_converted(options, expected):
     [
         pytest.param(
             {"remove_algin": False},
-            TypeError,
+            ValueError,
             "does not know the option(s) remove_algin",
             id="typo-in-the-name",
         ),
@@ -145,6 +150,31 @@ def test_wrong_options_raise_a_clear_error(options, error, message):
     with pytest.raises(error) as error_info:
         SpectrumParser.check_options(options)
     assert message in str(error_info.value)
+
+
+@pytest.mark.parametrize(
+    "options, hint",
+    [
+        pytest.param(
+            {"n_scan": 3}, "Did you mean n_scans instead of n_scan?", id="typo"
+        ),
+        pytest.param({"colour": "red"}, None, id="nothing-close"),
+        pytest.param(
+            {"n_scan": 3, "remove_algin": False},
+            "Did you mean n_scans instead of n_scan, "
+            "remove_align instead of remove_algin?",
+            id="two-typos",
+        ),
+    ],
+)
+def test_an_unknown_option_suggests_the_closest_known_one(options, hint):
+    """A typo in an option name gives a "Did you mean ...?" hint."""
+    with pytest.raises(ValueError) as error_info:
+        SpectrumParser.check_options(options)
+    if hint is None:
+        assert "Did you mean" not in str(error_info.value)
+    else:
+        assert hint in str(error_info.value)
 
 
 def test_a_parser_without_options_schema_gets_the_options_unchanged():
@@ -188,8 +218,13 @@ class OptionsReader(MultiFormatReader):
     file_parsers = [SpectrumParser, HeaderParser]
 
 
-def read_with_options(tmp_path, parser_options):
-    """Read one ".spe" and one ".hdr" file and return the reader."""
+def read_with_options(tmp_path, parser_options, **top_level):
+    """
+    Read one ".spe" and one ".hdr" file and return the reader.
+
+    Extra keywords are passed on to ``read``, e.g. ``remove_align="false"``
+    to test an option at the top level of an old params file.
+    """
     (tmp_path / "scan.spe").write_text("spectrum")
     (tmp_path / "scan.hdr").write_text("header")
     reader = OptionsReader()
@@ -197,6 +232,7 @@ def read_with_options(tmp_path, parser_options):
         template=Template(),
         file_paths=(str(tmp_path / "scan.spe"), str(tmp_path / "scan.hdr")),
         parser_options=parser_options,
+        **top_level,
     )
     return reader
 
@@ -235,9 +271,32 @@ def test_without_parser_options_every_parser_gets_its_defaults(tmp_path):
 )
 def test_an_option_no_parser_knows_stops_the_reader(tmp_path, reader_class, message):
     """An unknown option is an error, so a typo does not go unnoticed."""
-    with pytest.raises(TypeError, match="knows the parser option") as error_info:
+    with pytest.raises(ValueError, match="knows the parser option") as error_info:
         reader_class().read(template=Template(), parser_options={"remove_algin": 0})
     assert message in str(error_info.value)
+
+
+def test_an_option_at_the_top_level_still_works_with_a_warning(tmp_path):
+    """
+    Old params files have ``remove_align: false`` at the top level, not in a
+    parser-options section. It still works, with a FutureWarning.
+    Other top-level keys, like ``output``, are not parser options.
+    """
+    with pytest.warns(FutureWarning, match="remove_align at the top level") as record:
+        reader = read_with_options(
+            tmp_path, None, remove_align="false", output="output.nxs"
+        )
+
+    assert reader.parsed["spectrum"].metadata["remove_align"] is False
+    assert len(record) == 1
+
+
+def test_parser_options_win_over_the_same_option_at_the_top_level(tmp_path):
+    """n_scans is 3 in parser-options and 5 at the top level: 3 wins."""
+    with pytest.warns(FutureWarning, match="n_scans at the top level"):
+        reader = read_with_options(tmp_path, {"n_scans": "3"}, n_scans="5")
+
+    assert reader.parsed["spectrum"].metadata["n_scans"] == 3
 
 
 @pytest.mark.parametrize(
