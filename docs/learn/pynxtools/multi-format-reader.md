@@ -271,7 +271,7 @@ By default, the MultiFormatReader supports the following special prefixes:
 
 The distinction between data and metadata is somewhat arbitrary here. The reason to have both of these prefixes is to have different methods to access different parts of the read-in data. For example, `@attrs` may just access key-value pairs of a read-in dictionary, whereas `@data` can handle different object types, e.g. xarrays. The implementation in the reader decides how to distinguish data and metadata and what each of the callbacks shall do.
 
-In addition, the reader can also implement the `get_data_dims` method, which returns the names that replace `*` in the config file (see the wildcard notation below).
+In addition, the `get_data_dims` method returns the names that replace `*` in the config file (see the wildcard notation below). For a reader with `file_parsers`, the default method finds them in the parsed entry. Other readers override it.
 
 All of `get_attr`, `get_data`, and `get_eln_data`  (as well as any similar method that might be implemented) should have the same call signature:
 
@@ -280,6 +280,19 @@ def get_data(self, key: str, path: str) -> Any:
 ```
 
 Here, `key` is the config dict key (e.g., `"/ENTRY[my-entry]/data/data"`) and path is the path that comes _after_ the prefix in the config file. In the example config file above, `path` would be `mydata`. With these two inputs, the reader should be able to return the correct data for this template key.
+
+### Extend the default lookups
+
+For a reader with `file_parsers`, `get_attr`, `get_data` and `get_data_dims` look up the values in the parsed entry by default. You can override them completely. If you only want to add your own lookup, call the default with `super()` first, and use your own code only if it finds nothing:
+
+```python
+class MyDataReader(MultiFormatReader):
+    def get_data(self, key: str, path: str) -> Any:
+        value = super().get_data(key, path)
+        if value is None:
+            value = self.my_own_lookup(key, path)
+        return value
+```
 
 ### Special rules
 
@@ -297,8 +310,8 @@ Here, `key` is the config dict key (e.g., `"/ENTRY[my-entry]/data/data"`) and pa
   "/ENTRY/data/AXISNAME[*]": "@data:*.data",
   ```
   that allows filling multiple fields of the same type from a list of dimensions. This can be particularly helpful for writing `DATA` and `AXISNAME` fields that are all stored under similar paths in the read-in data.
-  For a reader with `file_parsers`, the default `get_data_dims` finds the names in the keys of the entry that is being filled. `*` stands for one part of a key, without `/`. For `@data:*.data`, it searches the data keys: if the entry has the keys `energy.data` and `angle.data`, the names are `energy` and `angle`, and the config line becomes `AXISNAME[energy]` and `AXISNAME[angle]`. For `@attrs:`, it searches the metadata keys in the same way.
-  A reader without `file_parsers` needs its own `get_data_dims` method. It gets the config key and the config value (e.g. `"@data:*.data"`), and should return the list of names that replace the wildcard.
+  For a reader with `file_parsers`, the default `get_data_dims` finds the names in the keys of the parsed entry of the NeXus entry that is being filled. `*` stands for one part of a key, without `/`. For `@data:*.data`, it searches the data keys: if the parsed entry has the keys `energy.data` and `angle.data`, the names are `energy` and `angle`, and the config key becomes `AXISNAME[energy]` and `AXISNAME[angle]`. For `@attrs:`, it searches the metadata keys in the same way.
+  A reader that inherits from the MultiFormatReader but has no `file_parsers` needs its own `get_data_dims` method. It gets the config key and the config value (e.g. `"@data:*.data"`), and should return the list of names that replace the wildcard.
 
     The same wildcard notation can also be used within a name to repeat entries with different names (e.g., field_*{my, name, etc} is converted into three keys with * replaced by my, name, etc, respectively). As an example, for multiple lenses and their voltage readouts, one could write:
   ```json
