@@ -18,6 +18,7 @@ in ``compatible_primary``. A metadata parser only does that, while a primary
 parser with ``compatible_primary`` can also create entries on its own.
 """
 
+import difflib
 import inspect
 import typing
 from abc import ABC, abstractmethod
@@ -35,6 +36,7 @@ from pynxtools.dataconverter.readers.parsers.versioning import (
     normalize_version,
     version_ranges_overlap,
 )
+from pynxtools.dataconverter.readers.utils import is_boolean, to_bool
 
 
 @dataclass(frozen=True)
@@ -359,18 +361,18 @@ class FileParser(ABC):
         A parser without ``options_schema`` gets the options as they are.
 
         Raises:
-            TypeError: If the parser does not know an option.
-            ValueError: If a value cannot be turned into the type of its
-                option.
+            ValueError: If the parser does not know an option, or if a value
+                cannot be turned into the type of its option.
         """
         if cls.options_schema is None:
             return dict(options)
         known = cls.option_names()
         unknown = sorted(set(options) - set(known))
         if unknown:
-            raise TypeError(
+            raise ValueError(
                 f"{cls.__name__} does not know the option(s) "
-                f"{', '.join(unknown)}. Known options: {', '.join(known)}."
+                f"{', '.join(unknown)}.{did_you_mean(unknown, known)} "
+                f"Known options: {', '.join(known)}."
             )
         types = typing.get_type_hints(cls.options_schema)
         values = {
@@ -394,9 +396,9 @@ class FileParser(ABC):
                 ``_parse``.
 
         Raises:
-            TypeError: If ``_parse`` does not return a dict of ``ParsedData``,
-                or if the parser does not know an option.
-            ValueError: If an option has a value of the wrong type.
+            TypeError: If ``_parse`` does not return a dict of ``ParsedData``.
+            ValueError: If the parser does not know an option, or if an
+                option has a value of the wrong type.
         """
         self._data = {}  # a failed _parse leaves no entries of an earlier file
         data = self._parse(probe, **self.check_options(options))
@@ -431,11 +433,9 @@ def _convert_option(name: str, value: Any, kind: Any) -> Any:
     if not isinstance(value, str) or kind not in (bool, int, float):
         return value
     if kind is bool:
-        text = value.strip().lower()
-        if text in ("true", "yes", "1"):
-            return True
-        if text in ("false", "no", "0"):
-            return False
+        # The same words as in the config file: true/false, yes/no, on/off.
+        if is_boolean(value):
+            return to_bool(value)
         raise ValueError(f"Option {name} must be true or false, not {value!r}.")
     try:
         return kind(value)
@@ -443,3 +443,20 @@ def _convert_option(name: str, value: Any, kind: Any) -> Any:
         raise ValueError(
             f"Option {name} must be a number ({kind.__name__}), not {value!r}."
         ) from None
+
+
+def did_you_mean(unknown: list[str], known: typing.Iterable[str]) -> str:
+    """
+    Suggest the closest known option for each unknown option.
+
+    Example: ``did_you_mean(["n_scan"], ["n_scans", "remove_align"])``
+    gives ``" Did you mean n_scans instead of n_scan?"``. An unknown option
+    that is not close to any known option gets no suggestion. Returns ``""``
+    if no unknown option is close to a known one.
+    """
+    hints = []
+    for name in unknown:
+        close = difflib.get_close_matches(name, list(known), n=1)
+        if close:
+            hints.append(f"{close[0]} instead of {name}")
+    return f" Did you mean {', '.join(hints)}?" if hints else ""
