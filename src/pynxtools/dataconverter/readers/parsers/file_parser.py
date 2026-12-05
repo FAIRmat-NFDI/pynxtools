@@ -18,9 +18,11 @@ in ``compatible_primary``. A metadata parser only does that, while a primary
 parser with ``compatible_primary`` can also create entries on its own.
 """
 
+import difflib
 import inspect
+import typing
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import MISSING, asdict, dataclass, fields, is_dataclass
 from typing import Any, ClassVar, Literal
 
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
@@ -34,6 +36,7 @@ from pynxtools.dataconverter.readers.parsers.versioning import (
     normalize_version,
     version_ranges_overlap,
 )
+from pynxtools.dataconverter.readers.utils import is_boolean, to_bool
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,9 @@ class FileParser(ABC):
             ``role``. Empty means none.
         supported_primary_versions: The versions of those primary parsers
             this parser works with. Empty means any version.
+        options_schema: A dataclass with the options of this parser and their
+            defaults, e.g. a field ``remove_align: bool = True``. ``None``
+            means the parser declares no options.
     """
 
     supported_file_extensions: ClassVar[tuple[str, ...]] = ()
@@ -104,6 +110,7 @@ class FileParser(ABC):
     role: ClassVar[Literal["primary", "metadata"]] = "primary"
     compatible_primary: ClassVar[tuple[type["FileParser"], ...]] = ()
     supported_primary_versions: ClassVar[tuple[VersionRange, ...]] = ()
+    options_schema: ClassVar[type | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """
@@ -116,7 +123,9 @@ class FileParser(ABC):
                 strings;
             - ``role`` is not ``"primary"`` or ``"metadata"``;
             - ``role`` is ``"metadata"``, but ``compatible_primary`` is
-                empty.
+                empty;
+            - ``options_schema`` is not a dataclass, or an option in it has
+                no default.
         """
         super().__init_subclass__(**kwargs)
         for name in ("matches_file", "detect_version"):
@@ -144,6 +153,23 @@ class FileParser(ABC):
                 f"{cls.__name__} is a metadata parser, so it must name the "
                 "parsers whose entries it adds to in compatible_primary."
             )
+        schema = cls.options_schema
+        if schema is not None:
+            if not (isinstance(schema, type) and is_dataclass(schema)):
+                raise TypeError(
+                    f"{cls.__name__}.options_schema must be a dataclass, "
+                    f"not {schema!r}."
+                )
+            no_default = [
+                field.name
+                for field in fields(schema)
+                if field.default is MISSING and field.default_factory is MISSING
+            ]
+            if no_default:
+                raise TypeError(
+                    f"Every option in {cls.__name__}.options_schema needs a "
+                    f"default. Missing for: {', '.join(no_default)}."
+                )
 
     def __init__(self) -> None:
         self._data: dict[str, ParsedData] = {}
@@ -310,6 +336,51 @@ class FileParser(ABC):
             )
         return MatchResult()
 
+    @classmethod
+    def option_names(cls) -> tuple[str, ...]:
+        """The names of the options in ``options_schema``, or ``()``."""
+        if cls.options_schema is None:
+            return ()
+        return tuple(field.name for field in fields(cls.options_schema))
+
+    @classmethod
+    def check_options(cls, options: dict[str, Any]) -> dict[str, Any]:
+        """
+        Check the options given to this parser and add the missing ones.
+
+        It does three things:
+        - It stops with an error if it does not know an option name.
+        - It adds each missing option with its default value.
+        - It turns text into the type of the option (bool, int or float),
+          because options from the command line always arrive as text.
+
+        Example: ``options_schema`` has the field ``remove_align: bool = True``.
+        - ``{}`` gives ``{"remove_align": True}``, the default.
+        - ``{"remove_align": "false"}`` gives ``{"remove_align": False}``.
+
+        A parser without ``options_schema`` gets the options as they are.
+
+        Raises:
+            ValueError: If the parser does not know an option, or if a value
+                cannot be turned into the type of its option.
+        """
+        if cls.options_schema is None:
+            return dict(options)
+        known = cls.option_names()
+        unknown = sorted(set(options) - set(known))
+        if unknown:
+            raise ValueError(
+                f"{cls.__name__} does not know the option(s) "
+                f"{', '.join(unknown)}.{did_you_mean(unknown, known)} "
+                f"Known options: {', '.join(known)}."
+            )
+        types = typing.get_type_hints(cls.options_schema)
+        values = {
+            name: _convert_option(name, value, types.get(name))
+            for name, value in options.items()
+        }
+        return asdict(cls.options_schema(**values))
+
     def parse(self, probe: FileProbe, **options: Any) -> None:
         """
         Read the file of ``probe`` into ``data``.
@@ -320,13 +391,17 @@ class FileParser(ABC):
 
         Args:
             probe: The file to read.
-            **options: Options of this parser, passed on to ``_parse``.
+            **options: Options of this parser. They are checked and filled
+                with defaults by ``check_options``, then passed on to
+                ``_parse``.
 
         Raises:
             TypeError: If ``_parse`` does not return a dict of ``ParsedData``.
+            ValueError: If the parser does not know an option, or if an
+                option has a value of the wrong type.
         """
         self._data = {}  # a failed _parse leaves no entries of an earlier file
-        data = self._parse(probe, **options)
+        data = self._parse(probe, **self.check_options(options))
         if not isinstance(data, dict) or not all(
             isinstance(entry, ParsedData) for entry in data.values()
         ):
@@ -342,3 +417,46 @@ class FileParser(ABC):
     @abstractmethod
     def _parse(self, probe: FileProbe, **options: Any) -> dict[str, ParsedData]:
         """Read the file of ``probe`` and return what it holds, by name."""
+
+
+def _convert_option(name: str, value: Any, kind: Any) -> Any:
+    """
+    Turn the text ``value`` into the type ``kind`` of the option ``name``.
+
+    Example: ``"false"`` becomes ``False`` for a ``bool`` option, and ``"3"``
+    becomes ``3`` for an ``int`` option. Values that are not text, and
+    options of other types, are returned unchanged.
+
+    Raises:
+        ValueError: If the text does not fit the type.
+    """
+    if not isinstance(value, str) or kind not in (bool, int, float):
+        return value
+    if kind is bool:
+        # The same words as in the config file: true/false, yes/no, on/off.
+        if is_boolean(value):
+            return to_bool(value)
+        raise ValueError(f"Option {name} must be true or false, not {value!r}.")
+    try:
+        return kind(value)
+    except ValueError:
+        raise ValueError(
+            f"Option {name} must be a number ({kind.__name__}), not {value!r}."
+        ) from None
+
+
+def did_you_mean(unknown: list[str], known: typing.Iterable[str]) -> str:
+    """
+    Suggest the closest known option for each unknown option.
+
+    Example: ``did_you_mean(["n_scan"], ["n_scans", "remove_align"])``
+    gives ``" Did you mean n_scans instead of n_scan?"``. An unknown option
+    that is not close to any known option gets no suggestion. Returns ``""``
+    if no unknown option is close to a known one.
+    """
+    hints = []
+    for name in unknown:
+        close = difflib.get_close_matches(name, list(known), n=1)
+        if close:
+            hints.append(f"{close[0]} instead of {name}")
+    return f" Did you mean {', '.join(hints)}?" if hints else ""
