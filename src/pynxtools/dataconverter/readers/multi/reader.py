@@ -17,6 +17,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, ClassVar, Union
 
+import xarray as xr
 import yaml
 
 from pynxtools.dataconverter.readers.base.reader import BaseReader
@@ -677,23 +678,52 @@ class MultiFormatReader(BaseReader):
         """
         return {}
 
+    def current_parsed_entry(self) -> ParsedData | None:
+        """
+        Return the parsed entry for the NeXus entry that is being filled.
+
+        A parsed entry is one ``ParsedData``: what the file parsers read for
+        one NeXus entry. ``self.parsed`` maps NeXus entry names to them, e.g.
+        ``{"entry_1": ParsedData(...)}``. While the template is filled,
+        ``self.callbacks.entry_name`` names the NeXus entry, e.g. ``entry_1``.
+        Returns None if no file parser read anything for this NeXus entry.
+        """
+        return self.parsed.get(self.callbacks.entry_name)
+
     def get_attr(self, key: str, path: str) -> Any:
         """
-        Return instrument metadata from ``path`` for the ``@attrs`` config token.
+        Return the metadata value for an ``@attrs:<path>`` token.
 
-        ``key`` is the resolved NeXus template path; ``path`` is the part after
-        ``@attrs:``.  Return ``None`` if the path does not exist.
+        By default, it looks in the parsed entry of this NeXus entry, see
+        ``ParsedData.get_metadata``: first the exact key, then a key that ends
+        with ``/<path>``. For example, ``@attrs:energy/@units`` also finds
+        ``instrument/analyser/energy/@units``. Empty values give None.
+
+        Readers without file parsers override this method. To add your own
+        lookup instead, call ``super().get_attr(key, path)`` first and use
+        your own code only if it returns None.
         """
-        return None
+        parsed_entry = self.current_parsed_entry()
+        return parsed_entry.get_metadata(path) if parsed_entry is not None else None
 
     def get_data(self, key: str, path: str) -> Any:
         """
-        Return measurement data from ``path`` for the ``@data`` config token.
+        Return the data for an ``@data:<path>`` token.
 
-        ``key`` is the resolved NeXus template path; ``path`` is the part after
-        ``@data:``.  Return ``None`` if the path does not exist.
+        By default, it returns the array that the file parsers stored under
+        ``path`` in the parsed entry of this NeXus entry, see
+        ``ParsedData.get_data``. An ``xarray.DataArray`` is returned as a
+        plain numpy array, because the validation only checks and converts
+        numpy arrays. Returns None if there is none.
+
+        Readers without file parsers override this method. To add your own
+        lookup instead, call ``super().get_data(key, path)`` first and use
+        your own code only if it returns None.
         """
-        return None
+        parsed_entry = self.current_parsed_entry()
+        value = parsed_entry.get_data(path) if parsed_entry is not None else None
+        # Example: xr.DataArray([1, 2]) becomes np.array([1, 2]).
+        return value.values if isinstance(value, xr.DataArray) else value
 
     def get_eln_data(self, key: str, path: str) -> Any:
         """
@@ -759,21 +789,65 @@ class MultiFormatReader(BaseReader):
 
     def get_data_dims(self, key: str, path: str) -> list[str]:
         """
-        Return axis names for wildcard (``*``) expansion in the config file.
+        Find the names that replace ``*`` in a config key.
 
-        Override when the config uses ``AXISNAME[*]`` / ``@data:*.data``
-        notation to expand multiple axes automatically.
+        Example: the config key ``"/ENTRY/data/AXISNAME[*]"`` with the value
+        ``"@data:*.values"`` should write one axis for each data key that ends
+        with ``.values``. If the parsed entry has the data keys
+        ``energy.values`` and ``angle.values``, this returns
+        ``["energy", "angle"]``, and the config key becomes
+        ``AXISNAME[energy]`` and ``AXISNAME[angle]``.
+
+        ``path`` is the config value, e.g. ``"@data:*.values"``. ``@data:``
+        searches the data keys, ``@attrs:`` the metadata keys. As in
+        ``get_attr``, a metadata key may have more parts in front, so
+        ``@attrs:lens/*/voltage`` also finds ``instrument/lens/A/voltage``.
+        ``*`` stands for one part of a key, without ``/``. In a list of
+        options, the first option with a ``*`` is used. Returns ``[]`` if
+        nothing fits.
         """
+        parsed_entry = self.current_parsed_entry()
+        if parsed_entry is None:
+            return []
+        values: list[Any] = path if isinstance(path, list) else [path]
+        if isinstance(path, str):
+            # A list of options is written as a string,
+            # e.g. "['@data:*.values', 'none']". Read it as a list.
+            try:
+                options = ast.literal_eval(path.lstrip("!"))
+            except (SyntaxError, ValueError):
+                options = None
+            if isinstance(options, list):
+                values = options
+        for value in values:
+            if not isinstance(value, str) or "*" not in value:
+                continue
+            # A "!" in front marks a required value, e.g. "!@data:*.values".
+            prefix, _, pattern = value.lstrip("!").partition(":")
+            if prefix == "@data":
+                keys, front = list(parsed_entry.data), ""
+            elif prefix == "@attrs":
+                keys, front = list(parsed_entry.metadata), "(?:.*/)?"
+            else:
+                continue
+            # "lens/*/voltage" becomes the pattern "lens/([^/]+)/voltage".
+            before, _, after = pattern.partition("*")
+            regex = re.compile(front + re.escape(before) + "([^/]+)" + re.escape(after))
+            names = [match[1] for k in keys if (match := regex.fullmatch(k))]
+            # dict.fromkeys drops repeated names and keeps the order.
+            return list(dict.fromkeys(names))
         return []
 
     def get_entry_names(self) -> list[str]:
         """
-        Return the list of NeXus entry names to write.
+        Return the names of the NeXus entries to write.
 
-        Each name causes ``/ENTRY/`` in the config file to be replaced by
-        ``/ENTRY[<name>]/``.  Override for multi-entry datasets.
+        Each name replaces ``/ENTRY/`` in the config file with
+        ``/ENTRY[<name>]/``. By default, these are the names of the entries
+        that the file parsers read, e.g. ``["entry_1", "entry_2"]``. If no
+        file parser read anything, it is ``["entry"]``.
         """
-        return ["entry"]
+        return list(self.parsed) or ["entry"]
 
     def post_process(self) -> dict[str, Any] | None:
         """
