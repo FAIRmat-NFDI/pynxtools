@@ -11,6 +11,7 @@ import datetime
 import logging
 import os
 import re
+import warnings
 from collections.abc import Callable
 from importlib.resources import as_file
 from importlib.resources.abc import Traversable
@@ -21,7 +22,7 @@ import xarray as xr
 import yaml
 
 from pynxtools.dataconverter.readers.base.reader import BaseReader
-from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
+from pynxtools.dataconverter.readers.parsers.file_parser import FileParser, did_you_mean
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
 from pynxtools.dataconverter.readers.parsers.probe import (
     FileProbe,
@@ -456,6 +457,8 @@ class MultiFormatReader(BaseReader):
         # Which ELN file gave each key, to name the files in error messages.
         self.eln_files_by_key: dict[str, str] = {}
         self.parsed: dict[str, ParsedData] = {}
+        # Options for the file parsers, e.g. {"remove_align": False}.
+        self.parser_options: dict[str, Any] = {}
         # All entries by name, before entries with the same name are combined.
         self.entries_by_name: dict[str, list[ParsedData]] = {}
         # Instance-level dict — avoids shared mutable class attribute.
@@ -861,6 +864,61 @@ class MultiFormatReader(BaseReader):
         """
         return None
 
+    def check_parser_options(self, options: dict[str, Any] | None) -> dict[str, Any]:
+        """
+        Check that a file parser of this reader knows each option.
+
+        Example: ``{"remove_align": False}`` is fine if one of the
+        ``file_parsers`` has ``remove_align`` in its ``options_schema``. Each
+        parser later gets only the options it knows, see ``parse_file``.
+
+        Raises:
+            ValueError: If no file parser of this reader knows an option.
+        """
+        options = dict(options or {})
+        known = sorted(
+            {name for parser in self.file_parsers for name in parser.option_names()}
+        )
+        unknown = sorted(set(options) - set(known))
+        if unknown:
+            raise ValueError(
+                f"No file parser of {type(self).__name__} knows the parser "
+                f"option(s) {', '.join(unknown)}.{did_you_mean(unknown, known)} "
+                f"Known options: {', '.join(known) or '<none>'}."
+            )
+        return options
+
+    def top_level_parser_options(self) -> dict[str, Any]:
+        """
+        Find the parser options that are given at the top level.
+
+        Old params files put parser options directly under ``dataconverter``,
+        next to ``reader`` and ``nxdl``::
+
+            dataconverter:
+              reader: xps
+              remove_align: true
+
+        New params files put them in a ``parser-options`` section. A
+        top-level key is used as a parser option only if a file parser of
+        this reader knows it. So ``remove_align`` is one, but ``output`` is
+        not. Keywords given to ``convert`` in Python work the same way.
+
+        This way is deprecated. It will be removed in a future release after the
+        migration of the FAIRmat plugins is done.
+        """
+        known = {name for parser in self.file_parsers for name in parser.option_names()}
+        options = {key: value for key, value in self.kwargs.items() if key in known}
+        for key in options:
+            warnings.warn(
+                f"Giving the parser option {key} at the top level is deprecated. "
+                "Put it under parser-options in the params file, or use "
+                "--parser-option on the command line.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return options
+
     def parse_file(
         self,
         registry: ParserRegistry,
@@ -900,8 +958,11 @@ class MultiFormatReader(BaseReader):
             return None
         # Read the file. If it fails, add the file name to the error.
         parser = parser_class()
+        # Give the parser only the options it knows.
+        names = parser_class.option_names()
+        options = {k: v for k, v in self.parser_options.items() if k in names}
         try:
-            parser.parse(probe)
+            parser.parse(probe, **options)
         except Exception as error:
             error.add_note(f"{parser_class.__name__} failed to read {file_path}.")
             raise
@@ -1042,6 +1103,11 @@ class MultiFormatReader(BaseReader):
         # Readers that declare file_parsers get a registry to find them.
         registry = ParserRegistry(self.file_parsers) if self.file_parsers else None
         skip_unsupported = self.kwargs.get("skip_unsupported", False)
+        # Options in parser-options win over the same options at the top level.
+        self.parser_options = {
+            **self.top_level_parser_options(),
+            **self.check_parser_options(self.kwargs.get("parser_options")),
+        }
         self.parsed = {}
         self.entries_by_name = {}
         self.eln_data = {}

@@ -216,6 +216,49 @@ A subclass of a parser uses the config of its parent class, unless it has its ow
 
 If the parser alone is not enough to choose the config, override `config_for_parser`. For example, the same parser reads STM and AFM files, and only the ELN file says which one it is.
 
+### Parser options
+
+Some parsers have settings that change how they read a file, for example whether to remove alignment scans. A parser lists these options in `options_schema`, a dataclass with a default value for each option:
+
+```python
+from dataclasses import dataclass
+
+
+@dataclass
+class SpectrumOptions:
+    remove_align: bool = True
+    n_scans: int = 1
+
+
+class SpectrumTextParser(FileParser):
+    options_schema = SpectrumOptions
+```
+
+`_parse` gets every option as a keyword argument. An option that the user did not set has its default value.
+
+Users set options on the command line with `--parser-option`, once for each option:
+
+```bash
+pynx convert <data-file> --reader <reader-name> --nxdl <application-definition> --parser-option remove_align=false --parser-option n_scans=3
+```
+
+In a params file, they use a `parser-options` section:
+
+```yaml
+dataconverter:
+  reader: <reader-name>
+  nxdl: <application-definition>
+  input-file: <data-file>
+  parser-options:
+    remove_align: false
+```
+
+Older params files have parser options at the top level, next to `reader` and `nxdl`, for example `remove_align: false`. This still works if a parser of the reader knows the option, but it is deprecated and gives a warning. If an option is in both places, the value in `parser-options` is used.
+
+Text from the command line is turned into the type of the option if that is `bool`, `int` or `float`. For example, `false`, `no`, and `off` become `False`.
+
+The reader gives each parser only the options in its own `options_schema`. An option that no parser of the reader knows stops the conversion with an error that lists the known options and suggests the closest one, so a typo does not go unnoticed. A parser without `options_schema` gets no options from the reader.
+
 ## Related pages
 
 - [How-tos > pynxtools > Write a file parser for your plugin](../../how-tos/pynxtools/write-a-file-parser.md)

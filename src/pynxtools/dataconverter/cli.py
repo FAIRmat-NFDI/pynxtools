@@ -68,6 +68,25 @@ class CustomClickGroup(DefaultGroup):
             )
 
 
+def parse_parser_options(pairs: tuple[str, ...]) -> dict[str, str]:
+    """
+    Turn the values of ``--parser-option`` into a dict.
+
+    Example: ``("remove_align=false", "n_scans=3")`` gives
+    ``{"remove_align": "false", "n_scans": "3"}``. The file parsers turn the
+    text into the type of each option.
+    """
+    options = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            raise click.BadParameter(
+                f"Use KEY=VALUE, not {pair!r}.", param_hint="--parser-option"
+            )
+        options[key.strip()] = value.strip()
+    return options
+
+
 @click.group(
     cls=CustomClickGroup,
     default="run",
@@ -178,6 +197,14 @@ def list_keys(file_path: str, output: str = None):
     "conversion with an error.",
 )
 @click.option(
+    "--parser-option",
+    "parser_options",
+    multiple=True,
+    metavar="KEY=VALUE",
+    help="An option for the file parsers of the reader, e.g. "
+    "--parser-option remove_align=false. Can be given more than once.",
+)
+@click.option(
     "--skip-verify",
     is_flag=True,
     default=False,
@@ -215,6 +242,7 @@ def run(
     fail: bool,
     mapping: str | None,
     skip_unsupported: bool = False,
+    parser_options: tuple[str, ...] = (),
     **kwargs,
 ):
     """Convert input files to a NeXus HDF5 file."""
@@ -246,6 +274,8 @@ def run(
     # accepts it.
     if skip_unsupported:
         kwargs["skip_unsupported"] = True
+    if parser_options:
+        kwargs["parser_options"] = parse_parser_options(parser_options)
 
     file_list = []
     for file in files:
