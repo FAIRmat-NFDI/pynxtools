@@ -236,7 +236,7 @@ In case there is the need for any post-processing on the data and/or config dict
     return template
 ```
 
-As a last step, the template is being filled from the config dict using the data. If there is more than one entry, the `get_entry_names` method must be implemented, which shall return a list of all entry names. The `fill_from_config` method iterates through all of the them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
+As a last step, the template is being filled from the config dict using the data. By default, `get_entry_names` returns the names of the entries that the `file_parsers` read, or `["entry"]` if there are none. Readers without `file_parsers` that write more than one entry must implement `get_entry_names`, which shall return a list of all entry names. The `fill_from_config` method iterates through all of the them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
 
 Here, we are using **callbacks**, which are used to bring in data based on `@`-prefixes in the config file. These are defined in the reader's ``__init__`` call using the `pynxtools.dataconverter.readers.multi.ParseJsonCallbacks` class:
 
@@ -264,14 +264,14 @@ That means, if the config file has an entry ```{"/ENTRY/title": "@attrs:metadata
 
 By default, the MultiFormatReader supports the following special prefixes:
 
-- `@attrs`: To get metadata from the read-in experiment file(s). You need to implement the `get_attr` method in the reader.
-- `@data`: To get measurement data from the read-in experiment file(s). You need to implement the `get_data` method in the reader.
+- `@attrs`: To get metadata from the read-in experiment file(s). For a reader with `file_parsers`, the default `get_attr` method looks it up in the parsed entry. Otherwise, you need to implement the `get_attr` method in the reader.
+- `@data`: To get measurement data from the read-in experiment file(s). For a reader with `file_parsers`, the default `get_data` method looks it up in the parsed entry. Otherwise, you need to implement the `get_data` method in the reader.
 - `@eln`: To get metadata from additional ELN files. The default `get_eln_data` method reads the values that `handle_eln_file` stored (see [ELN files](#eln-files)).
 - `@link`: To implement a link between two entities in the NeXus file. By default, the link callback returns a dict of the form {"link": value.replace("/entry/", f"/{self.entry_name}/")}, i.e., a generic `/entry/` get replaced by the actual `entry_name`.
 
 The distinction between data and metadata is somewhat arbitrary here. The reason to have both of these prefixes is to have different methods to access different parts of the read-in data. For example, `@attrs` may just access key-value pairs of a read-in dictionary, whereas `@data` can handle different object types, e.g. xarrays. The implementation in the reader decides how to distinguish data and metadata and what each of the callbacks shall do.
 
-In addition, the reader can also implement the `get_data_dims` method, which is used to return a list of the data dimensions (see below for more details).
+In addition, the `get_data_dims` method returns the names that replace `*` in the config file (see the wildcard notation below). For a reader with `file_parsers`, the default method finds them in the parsed entry. Other readers override it.
 
 All of `get_attr`, `get_data`, and `get_eln_data`  (as well as any similar method that might be implemented) should have the same call signature:
 
@@ -280,6 +280,19 @@ def get_data(self, key: str, path: str) -> Any:
 ```
 
 Here, `key` is the config dict key (e.g., `"/ENTRY[my-entry]/data/data"`) and path is the path that comes _after_ the prefix in the config file. In the example config file above, `path` would be `mydata`. With these two inputs, the reader should be able to return the correct data for this template key.
+
+### Extend the default lookups
+
+For a reader with `file_parsers`, `get_attr`, `get_data` and `get_data_dims` look up the values in the parsed entry by default. You can override them completely. If you only want to add your own lookup, call the default with `super()` first, and use your own code only if it finds nothing:
+
+```python
+class MyDataReader(MultiFormatReader):
+    def get_data(self, key: str, path: str) -> Any:
+        value = super().get_data(key, path)
+        if value is None:
+            value = self.my_own_lookup(key, path)
+        return value
+```
 
 ### Special rules
 
@@ -297,8 +310,9 @@ Here, `key` is the config dict key (e.g., `"/ENTRY[my-entry]/data/data"`) and pa
   "/ENTRY/data/AXISNAME[*]": "@data:*.data",
   ```
   that allows filling multiple fields of the same type from a list of dimensions. This can be particularly helpful for writing `DATA` and `AXISNAME` fields that are all stored under similar paths in the read-in data.
-  For this, the `get_data_dims` method needs to be implemented. For a given path, it should return a list of all data axes available to replace the wildcard.
-    
+  For a reader with `file_parsers`, the default `get_data_dims` finds the names in the keys of the parsed entry of the NeXus entry that is being filled. `*` stands for one part of a key, without `/`. For `@data:*.data`, it searches the data keys: if the parsed entry has the keys `energy.data` and `angle.data`, the names are `energy` and `angle`, and the config key becomes `AXISNAME[energy]` and `AXISNAME[angle]`. For `@attrs:`, it searches the metadata keys in the same way.
+  A reader that inherits from the MultiFormatReader but has no `file_parsers` needs its own `get_data_dims` method. It gets the config key and the config value (e.g. `"@data:*.data"`), and should return the list of names that replace the wildcard.
+
     The same wildcard notation can also be used within a name to repeat entries with different names (e.g., field_*{my, name, etc} is converted into three keys with * replaced by my, name, etc, respectively). As an example, for multiple lenses and their voltage readouts, one could write:
   ```json
   "ELECTROMAGNETIC_LENS[lens_*{A,B,Foc}]": {
