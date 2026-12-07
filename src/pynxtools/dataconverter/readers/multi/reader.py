@@ -864,6 +864,43 @@ class MultiFormatReader(BaseReader):
         """
         return None
 
+    def default_entry(self, entry_names: list[str]) -> str | None:
+        """
+        Choose the entry that viewers open first.
+
+        ``finalize`` writes this name to ``/@default``. By default it is the
+        first entry, e.g. ``"entry_1"`` for ``["entry_1", "entry_2"]``. A
+        reader can override this to choose another entry, e.g. the first
+        entry with a fit. Returns None if there is no entry.
+        """
+        return entry_names[0] if entry_names else None
+
+    def finalize(self, template: Template) -> None:
+        """
+        Do the last steps after the template is filled from the config file.
+
+        By default, it sets ``/@default`` to the entry from ``default_entry``.
+        It does this only if nothing set ``/@default`` yet (e.g. the config
+        file), and only if that entry got any value.
+
+        A reader can override this method to change the filled template,
+        instead of overriding ``read``. Call ``super().finalize(template)``
+        first to keep the default step.
+        """
+        if template.get("/@default") is not None:
+            return
+        # Some readers give the names as dict keys, so make a list first.
+        name = self.default_entry(list(self.get_entry_names()))
+        if name is None:
+            return
+        # Example: "/ENTRY[entry_1]/title" is a value of the entry "entry_1".
+        prefix = f"/ENTRY[{name}]/"
+        if any(
+            key.startswith(prefix) and value is not None
+            for key, value in template.items()
+        ):
+            template["/@default"] = name
+
     def check_parser_options(self, options: dict[str, Any] | None) -> dict[str, Any]:
         """
         Check that a file parser of this reader knows each option.
@@ -1174,6 +1211,8 @@ class MultiFormatReader(BaseReader):
                 )
             )
 
+        # 7. Last steps on the filled template.
+        self.finalize(template)
         template.remove_none_values()
 
         return template

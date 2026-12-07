@@ -233,10 +233,13 @@ In case there is the need for any post-processing on the data and/or config dict
             )
         )
 
+    self.finalize(template)
+    template.remove_none_values()
+
     return template
 ```
 
-As a last step, the template is being filled from the config dict using the data. By default, `get_entry_names` returns the names of the entries that the `file_parsers` read, or `["entry"]` if there are none. Readers without `file_parsers` that write more than one entry must implement `get_entry_names`, which shall return a list of all entry names. The `fill_from_config` method iterates through all of the them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
+Next, the template is filled from the config dict using the data. By default, `get_entry_names` returns the names of the entries that the `file_parsers` read, or `["entry"]` if there are none. Readers without `file_parsers` that write more than one entry must implement `get_entry_names`, which shall return a list of all entry names. The `fill_from_config` method iterates through all of the them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
 
 Here, we are using **callbacks**, which are used to bring in data based on `@`-prefixes in the config file. These are defined in the reader's ``__init__`` call using the `pynxtools.dataconverter.readers.multi.ParseJsonCallbacks` class:
 
@@ -341,3 +344,29 @@ class MyDataReader(MultiFormatReader):
     "ENTRY/INSTRUMENT[instrument]/energy_resolution/resolution": "!@attrs:metadata/instrument/electronanalyzer/energy_resolution"
     ```
     the whole parent group `/ENTRY/INSTRUMENT[instrument]/energy_resolution` will _not_ be written in case that there is no value for `@attrs:metadata/instrument/electronanalyzer/energy_resolution"`, thus preventing the aforementioned error.
+
+## Last steps on the filled template
+
+```python title="multi/reader.py"
+    self.finalize(template)
+```
+
+After the template is filled, `read` calls `finalize(template)`. By default, it sets `/@default` to the entry that NeXus viewers open first. It does this only if nothing set `/@default` yet (e.g. the config file), and only if that entry got any value.
+
+The entry comes from `default_entry(entry_names)`, which returns the first entry by default. A reader can override it to choose another entry:
+
+```python
+class MyDataReader(MultiFormatReader):
+    def default_entry(self, entry_names: list[str]) -> str | None:
+        # Open the last entry first.
+        return entry_names[-1] if entry_names else None
+```
+
+If your reader needs to change the filled template, override `finalize` instead of `read`. Call `super().finalize(template)` first to keep the default step:
+
+```python
+class MyDataReader(MultiFormatReader):
+    def finalize(self, template: Template) -> None:
+        super().finalize(template)
+        template["/ENTRY[entry]/program_name"] = "my-data-reader"
+```
