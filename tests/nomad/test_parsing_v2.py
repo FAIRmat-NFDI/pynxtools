@@ -578,3 +578,78 @@ def test_build_nx_class_index_self_bootstraps_when_nothing_configured(monkeypatc
     parser_v2._build_nx_class_index()
 
     load_all_mock.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Technique package naming and cross-technique dependencies
+# ---------------------------------------------------------------------------
+
+
+def test_technique_package_qualified_name_resolves_to_real_class():
+    """NOMAD resolves an archive's stored "pkg.ClassName" m_def string by
+    splitting off the class name and calling importlib.import_module() on
+    the rest, then getattr() for the class name — a Package.registry entry
+    alone is not enough. A technique package's name (e.g.
+    "pynxtools.nomad.metainfo.diffraction") has no real .py file behind it,
+    so this must resolve through the fake module _build_package() registers
+    instead."""
+    import importlib
+
+    from pynxtools.nomad.metainfo import _build_package, packages
+    from pynxtools.nomad.metainfo.applications.xrd_pan import XrdPan
+
+    _build_package(
+        "diffraction",
+        packages["diffraction"],
+        "pynxtools.nomad.metainfo.applications",
+    )
+
+    module = importlib.import_module("pynxtools.nomad.metainfo.diffraction")
+    assert getattr(module, "XrdPan") is XrdPan
+
+    with pytest.raises(AttributeError):
+        getattr(module, "NotARealClassName")
+
+
+def test_cross_technique_application_dependency_builds_both_packages():
+    """NXspm extends NXsensor_scan, so importing `spm`'s own stems imports
+    `scan`'s `sensor_scan` module too, as an ordinary Python side effect.
+    Building `spm` alone must also build `scan` under its own package name,
+    rather than leaving it in whatever disposable package NOMAD's metaclass
+    auto-created — otherwise whether `scan`'s classes are recognized would
+    depend on unrelated import order."""
+    from nomad.metainfo.metainfo import Package
+
+    from pynxtools.nomad.metainfo import _build_package, packages
+
+    _build_package("spm", packages["spm"], "pynxtools.nomad.metainfo.applications")
+
+    scan_package = Package.registry.get("pynxtools.nomad.metainfo.scan")
+    assert scan_package is not None
+    section_names = {sec_def.name for sec_def in scan_package.section_definitions}
+    # One module can define several Section classes (a main one plus nested
+    # concepts), so check specific names rather than counting modules.
+    assert "SensorScan" in section_names
+
+
+def test_nexus_applications_entry_point_exposes_entry_data_sections():
+    """NOMAD's elasticsearch dynamic-quantity discovery
+    (elasticsearch_extension.py's _get_dynamic_root_sections()) reads this
+    entry point's load() return value directly to find every enabled
+    EntryData section — it does not consult Package.registry. An empty
+    marker package would make every application definition invisible to it
+    whenever a deployment enables nexus_applications without also enabling
+    a matching per-technique entry point."""
+    from nomad.datamodel.data import EntryData
+
+    from pynxtools.nomad.metainfo import nexus_applications
+
+    combined = nexus_applications.load()
+
+    entry_data_classes = [
+        sec_def
+        for sec_def in combined.section_definitions
+        if sec_def.section_cls is not None
+        and issubclass(sec_def.section_cls, EntryData)
+    ]
+    assert entry_data_classes

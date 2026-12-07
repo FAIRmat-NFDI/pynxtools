@@ -18,6 +18,8 @@ and are only reachable through `NexusApplicationsEntryPoint`.
 from __future__ import annotations
 
 import importlib
+import sys
+import types
 from pathlib import Path
 
 from nomad.config.models.plugins import SchemaPackageEntryPoint
@@ -69,6 +71,8 @@ packages: dict[str, list[str]] = {
         "azint1d",
         "azint2d",
         "monopd",
+        "mx",
+        "stress",
         "xbase",
         "xeuler",
         "xkappa",
@@ -126,6 +130,28 @@ def _is_generated_section(obj: object, module_name: str) -> bool:
     return getattr(obj, "__module__", None) == module_name
 
 
+def _register_fake_module(technique: str, m_package: SchemaPackage) -> None:
+    """Register ``pynxtools.nomad.metainfo.<technique>`` in ``sys.modules``.
+
+    NOMAD reads a stored "pkg.ClassName" m_def string by importing "pkg"
+    and then doing getattr(pkg, "ClassName"). A technique package has no
+    real .py file for that import to find, so this fakes one.
+    """
+    module_name = f"{__name__}.{technique}"
+    if module_name in sys.modules:
+        return
+
+    def __getattr__(name: str) -> type:
+        for sec_def in m_package.section_definitions:
+            if sec_def.name == name and sec_def.section_cls is not None:
+                return sec_def.section_cls
+        raise AttributeError(name)
+
+    fake_module = types.ModuleType(module_name)
+    fake_module.__getattr__ = __getattr__  # type: ignore[method-assign]
+    sys.modules[module_name] = fake_module
+
+
 def _build_package(
     technique: str, stems: list[str], module_prefix: str
 ) -> SchemaPackage:
@@ -138,6 +164,11 @@ def _build_package(
         return _package_cache[technique]
 
     m_package = SchemaPackage(name=f"{__name__}.{technique}")
+    # Reserve the cache slot before importing: an application definition can
+    # extend one from a different technique (e.g. NXspm extends
+    # NXsensor_scan, from the "scan" group), so importing this technique's
+    # own stems can recurse back into _build_package() for that technique.
+    _package_cache[technique] = m_package
     for stem in stems:
         module_name = f"{module_prefix}.{stem}"
         # Import first, assign m_package after. If we assigned m_package to
@@ -151,8 +182,17 @@ def _build_package(
             if _is_generated_section(obj, module_name):
                 m_package.section_definitions.append(obj.m_def)
     m_package.__init_metainfo__()
+    _register_fake_module(technique, m_package)
 
-    _package_cache[technique] = m_package
+    # One technique's modules can import another's (NXspm extends
+    # NXsensor_scan, from "scan"). Build that technique too, instead of
+    # leaving it in a disposable auto-created package.
+    for other_technique, other_stems in packages.items():
+        if other_technique in _package_cache:
+            continue
+        if any(f"{module_prefix}.{s}" in sys.modules for s in other_stems):
+            _build_package(other_technique, other_stems, module_prefix)
+
     return m_package
 
 
@@ -285,13 +325,20 @@ def any_entry_point_loaded() -> bool:
 
 
 class NexusApplicationsEntryPoint(SchemaPackageEntryPoint):
-    """Overarching schema for all application technique."""
+    """Overarching schema for all application techniques."""
 
     def load(self):
         load_all_packages()
-        # Marker only; nothing reads load()'s return value. It exists purely
-        # to trigger the imports above.
-        return SchemaPackage(name=_APPLICATIONS_MODULE)
+        # NOMAD's elasticsearch discovery reads this return value's
+        # section_definitions directly, not Package.registry. An empty
+        # package here would hide every application definition from it.
+        combined = SchemaPackage(name=_APPLICATIONS_MODULE)
+        combined.section_definitions = [
+            sec_def
+            for technique in (*packages, "applications")
+            for sec_def in _package_cache[technique].section_definitions
+        ]
+        return combined
 
 
 nexus_base_classes = NexusBaseClassesEntryPoint(
