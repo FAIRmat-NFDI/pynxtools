@@ -58,6 +58,8 @@ def read(
 
 An empty `Template` object is initialized that later gets filled from the data files later.
 
+The template that the reader gets already has every path of the application definition, all under the placeholder NeXus entry `entry`. Only the links of the application definition have a value, for example `{"link": "/NXentry/energy"}` in NXxas. Their target is a path of NeXus classes, not a path in the file, so such a link never works. The reader removes these links first. Write the links you need in the config file, with `@link:`.
+
 ```python title="multi/reader.py"
     template = Template(overwrite_keys=self.overwrite_keys)
 
@@ -114,6 +116,7 @@ An ELN file is a YAML file where users add information that is not in the measur
 
 - A value applies to every entry, unless a section `ENTRY[<name>]:` gives another value for that entry. A key `title` in the ELN file becomes `/ENTRY/title`.
 - A section `ENTRY[<name>]:` holds values for that one entry only. For example, `ENTRY[entry_1]: {title: "My title"}` becomes `/ENTRY[entry_1]/title`. A flat key works too: `ENTRY[entry_1]/title: "My title"`.
+- If a section names a NeXus entry that does not exist, for example because of a typo like `ENTRY[entry_11]:`, its values are never used. The reader logs a warning for it.
 - YAML reads a date without quotes, for example `2024-05-01T10:00:00+00:00`, as a date object. The reader turns it into text, so you don't need quotes.
 - A key `unit` becomes the `@units` attribute of its value.
 - The class attribute `CONVERT_DICT` renames one part of a key. For example, `{"user": "USER[user]"}` turns `/ENTRY/user/name` into `/ENTRY/USER[user]/name`.
@@ -147,17 +150,19 @@ class MyDataReader(MultiFormatReader):
 ## Setting default values in the template
 
 ```python title="multi/reader.py"
-    template.update(self.setup_template())
+    setup_values = self.setup_template()
 ```
 
 Next, the `setup_template` method can be implemented, which is used to populate the template with initial data that does not come from the files themselves. This may be used to set fixed information, e.g., about the reader. As an example, `NXentry/program_name` (which is defined as the name of program used to generate the NeXus file) can be set to `pynxtools-plugin` by making `setup_template` return a dictionary of the form
 
 ```json
 {
-  "/ENTRY[my_entry]/program_name": "pynxtools-plugin",
-  "/ENTRY[my_entry]/program_name/@version": "v0.1.0"
+  "/ENTRY/program_name": "pynxtools-plugin",
+  "/ENTRY/program_name/@version": "v0.1.0"
 }
 ```
+
+A key that starts with `/ENTRY/` is written once for every NeXus entry, the same way as in the config file. A key that already names a NeXus entry, for example `/ENTRY[my_entry]/program_name`, is written for that NeXus entry only. The values go into the template after `post_process`, when the names of all NeXus entries are known.
 
 !!! note
     `setup_template` must return **static, hard-coded values only**. It must not access the NXDL template structure or data read from input files. Any logic that depends on either belongs in `read()` (for template-dependent logic) or `post_process()` (for data-dependent dynamic entries).
@@ -214,10 +219,20 @@ Note that in order to use a `link_callback` (see below), `create_link_dict` must
 ## Data post processing
 
 ```python title="multi/reader.py"
-   self.post_process()
+    post_result = self.post_process()
+
+    entry_names = list(self.get_entry_names())
+    template.update(for_each_entry(setup_values, entry_names))
+    if post_result:
+        template.update(for_each_entry(post_result, entry_names))
+    self.check_eln_entry_names(entry_names)
 ```
 
 In case there is the need for any post-processing on the data and/or config dictionary _after_ they have been read, the `post_process` method can be implemented. For example, this can be helpful if there are multiple entities of a given NX_CLASS (for example, multiple detectors) on the same level and the config dict shall be set up to fill the template with all of these entities.
+
+`post_process` can also return a dictionary of values for the template. As in `setup_template`, a key that starts with `/ENTRY/` is written once for every NeXus entry.
+
+Some readers only know the names of their NeXus entries after `post_process`, for example because they read their files there. So the reader calls `get_entry_names` only at this point, and uses these names for the rest of `read`.
 
 ## Filling the template from the read-in data
 
@@ -227,7 +242,7 @@ In case there is the need for any post-processing on the data and/or config dict
         template.update(
             fill_from_config(
                 self.config_dict,
-                self.get_entry_names(),
+                entry_names,
                 self.callbacks,
                 suppress_warning=suppress_warning,
             )
