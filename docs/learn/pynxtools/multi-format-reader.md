@@ -237,16 +237,19 @@ Some readers only know the names of their NeXus entries after `post_process`, fo
 ## Filling the template from the read-in data
 
 ```python title="multi/reader.py"
+    verbose = self.verbose_messages()
+    missing_keys: list[str] = []
     if self.config_dict:
-        suppress_warning = kwargs.pop("suppress_warning", False)
         template.update(
             fill_from_config(
                 self.config_dict,
                 entry_names,
                 self.callbacks,
-                suppress_warning=suppress_warning,
+                suppress_warning=not verbose,
+                missing_keys=missing_keys,
             )
         )
+    self.report_messages(entry_names, missing_keys, verbose)
 
     self.finalize(template)
     template.remove_none_values()
@@ -255,6 +258,15 @@ Some readers only know the names of their NeXus entries after `post_process`, fo
 ```
 
 Next, the template is filled from the config dict using the data. `get_entry_names` returns the names of the NeXus entries to write. A file parser does not build NeXus entries: it only returns the parsed data, one parsed entry per measurement. By default, the reader writes one NeXus entry for each parsed entry and uses the same names (the keys of `self.parsed`), or `["entry"]` if no file parser returned anything. Readers without `file_parsers` that write more than one entry must implement `get_entry_names`, which shall return a list of all entry names. The `fill_from_config` method iterates through all of them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
+
+Some config keys may find no value, for example because a file does not have that metadata. By default, the converter does not list them. It only shows one line at the end, for example "12 config keys found no value. Use --verbose to list them."
+
+To see more, use the `verbose` option: `--verbose` on the command line, or `verbose: true` in the params file. The converter then lists:
+
+- each config key that found no value,
+- for readers with `file_parsers`: the metadata that was read, but that no config key used.
+
+The `suppress_warning` keyword of `read` is no longer needed. It does nothing and gives a deprecation warning.
 
 Here, we are using **callbacks**, which are used to bring in data based on `@`-prefixes in the config file. These are defined in the reader's ``__init__`` call using the `pynxtools.dataconverter.readers.multi.ParseJsonCallbacks` class:
 
@@ -321,7 +333,7 @@ class MyDataReader(MultiFormatReader):
   The value must be a string which can be parsed as a list, with each item being a string itself. This allows to provide different options depending if the data exists for a given callback. For each list item , it is checked if a value can be returned and if so, the value is written. In this example, the converter would check (in order) the `@attrs` (with path `"my_title"`) and `@eln` (with path `""`) tokens and write the respective value if it exists. If not, it defaults to "no title".
   This concept can be particularly useful if the same config file is used for multiple measurement configurations, where for some setup, the same metadata may or may not be available.
 
-    Note that if this notation is used, it may be helpful to pass the `suppress_warning` keyword as `True` to the read function. Otherwise, there will be a warning for every non-existent value.
+    Note that with this notation, some of the options often find no value. This is fine: by default, they only count towards the summary line at the end. Use the `verbose` option to see them.
 
 - **Wildcard notation**: There exists a wildcard notation (using `*`)
   ```json

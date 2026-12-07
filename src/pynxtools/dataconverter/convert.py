@@ -154,6 +154,8 @@ def transfer_data_into_template(
     ignore_undocumented = kwargs.pop("ignore_undocumented", False)
     fail = kwargs.pop("fail", False)
     append = kwargs.pop("append", False)
+    # The reader gets verbose, too, so it stays in kwargs.
+    verbose = kwargs.get("verbose", False)
 
     data = data_reader().read(  # type: ignore[operator]
         template=Template(template), file_paths=input_file, **kwargs
@@ -166,6 +168,7 @@ def transfer_data_into_template(
             nxdl_name,
             data,
             ignore_undocumented=ignore_undocumented,
+            verbose=verbose,
         )
 
         if fail and not valid:

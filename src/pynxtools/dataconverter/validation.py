@@ -946,7 +946,10 @@ def validate_hdf_group_against(
 
 
 def validate_dict_against(
-    appdef: str, mapping: MutableMapping[str, Any], ignore_undocumented: bool = False
+    appdef: str,
+    mapping: MutableMapping[str, Any],
+    ignore_undocumented: bool = False,
+    verbose: bool = True,
 ) -> bool:
     """
     Validates a mapping against the NeXus tree for application definition `appdef`.
@@ -961,6 +964,11 @@ def validate_dict_against(
             Ignore all undocumented keys in the verification
             and just check if the required fields are properly set.
             Defaults to False.
+        verbose (bool, optional):
+            Log all INFO messages, e.g. units without documentation.
+            If False, only two INFO messages are logged: groups without
+            NX_class and "custom" attributes that were added.
+            Warnings are always logged. Defaults to True.
 
     Returns:
         bool: True if the mapping is valid according to `appdef`, False otherwise.
@@ -2060,6 +2068,7 @@ def validate_dict_against(
 
     tree = generate_tree_from(appdef)
     collector.clear()
+    collector.verbose = verbose
     find_instance_name_conflicts(mapping)
     nested_keys = build_nested_dict_from(mapping)
     not_visited = list(mapping)
@@ -2229,7 +2238,10 @@ def validate_dict_against(
         if key in mapping:
             del mapping[key]
 
-    return not collector.has_validation_problems()
+    is_valid = not collector.has_validation_problems()
+    # Other validations, e.g. of a written file, show all messages again.
+    collector.verbose = True
+    return is_valid
 
 
 # Backwards compatibility

@@ -197,6 +197,13 @@ def list_keys(file_path: str, output: str = None):
     "conversion with an error.",
 )
 @click.option(
+    "--verbose",
+    is_flag=True,
+    default=False,
+    help="Show all messages: each config key that found no value, metadata "
+    "that no config key used, and all INFO messages of the validation.",
+)
+@click.option(
     "--parser-option",
     "parser_options",
     multiple=True,
@@ -242,6 +249,7 @@ def run(
     fail: bool,
     mapping: str | None,
     skip_unsupported: bool = False,
+    verbose: bool = False,
     parser_options: tuple[str, ...] = (),
     **kwargs,
 ):
@@ -276,6 +284,8 @@ def run(
         kwargs["skip_unsupported"] = True
     if parser_options:
         kwargs["parser_options"] = parse_parser_options(parser_options)
+    if verbose:
+        kwargs["verbose"] = True
 
     file_list = []
     for file in files:
