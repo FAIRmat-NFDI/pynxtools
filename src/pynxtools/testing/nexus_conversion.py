@@ -8,6 +8,7 @@
 
 import logging
 import os
+import re
 from glob import glob
 from typing import Literal, Optional
 
@@ -29,6 +30,13 @@ from pynxtools.dataconverter.helpers import (
 )
 from pynxtools.dataconverter.validate_file import validate
 from pynxtools.nexus.handler import NexusFileHandler
+
+# The versions that the MultiFormatReader writes into the conversion group of
+# each entry change with every release. Their "Value" lines are not compared.
+# Example header line: "FIELD /entry/conversion/version  shape=()  dtype=object".
+VERSION_FIELDS = re.compile(
+    r"FIELD /\S+/conversion/(version|parameters/pynxtools_version) "
+)
 
 
 def get_log_file(nxs_file, log_file, tmp_path):
@@ -238,6 +246,8 @@ class ReaderTest:
             for key, patterns in IGNORE_SECTIONS.items():
                 if stripped_line.startswith(key):
                     return patterns
+            if VERSION_FIELDS.match(stripped_line):
+                return ["Value"]
             return []
 
         def should_skip_line(*lines: str, ignore_lines: list[str]) -> bool:

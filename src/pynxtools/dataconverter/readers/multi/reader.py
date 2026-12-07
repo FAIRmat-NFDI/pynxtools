@@ -8,6 +8,8 @@
 
 import ast
 import datetime
+import importlib.metadata
+import inspect
 import logging
 import os
 import re
@@ -21,6 +23,8 @@ from typing import Any, ClassVar, Union
 import xarray as xr
 import yaml
 
+import pynxtools
+from pynxtools.dataconverter.helpers import get_pynxtools_version
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser, did_you_mean
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
@@ -403,6 +407,9 @@ class MultiFormatReader(BaseReader):
     # The default config for the files of each file parser, e.g.
     # {VamasParser: files("pynxtools_xps") / "config" / "config_vms.json"}.
     parser_configs: ClassVar[dict[type[FileParser], Traversable]] = {}
+    # The name of the NXprocess group in each entry that says how the file
+    # was made, e.g. /ENTRY[entry]/PROCESS[conversion]. None writes no group.
+    provenance_group: ClassVar[str | None] = "conversion"
     kwargs: dict[str, Any] | None = None
     overwrite_keys: bool = True
     config_file: str | Path | Traversable | None = None
@@ -461,6 +468,9 @@ class MultiFormatReader(BaseReader):
         self.parser_options: dict[str, Any] = {}
         # All entries by name, before entries with the same name are combined.
         self.entries_by_name: dict[str, list[ParsedData]] = {}
+        # The input files, and the files that the file parsers read.
+        self.input_files: list[str] = []
+        self.parsed_files: list[tuple[FileParser, FileProbe]] = []
         # Instance-level dict — avoids shared mutable class attribute.
         # Subclasses override this in their own __init__.
         self.extensions: dict[str, Callable[[Any], dict]] = {}
@@ -879,33 +889,122 @@ class MultiFormatReader(BaseReader):
         """
         Do the last steps after the template is filled from the config file.
 
-        By default, it sets ``/@default`` to the entry from ``default_entry``.
-        It does this only if nothing set ``/@default`` yet (e.g. the config
-        file), and only if that entry got any value.
+        By default, it does two things for the entries that got any value:
+
+        1. It adds a group that says how the file was made (see
+           ``add_provenance``).
+        2. It sets ``/@default`` to the entry from ``default_entry``, if
+           nothing set ``/@default`` yet (e.g. the config file).
 
         A reader can override this method to change the filled template,
         instead of overriding ``read``. Call ``super().finalize(template)``
-        at the end to keep the default step. If the reader already sets
-        ``/@default``, the default step does not look at the template.
+        at the end to keep the default steps.
         """
+        # Some readers give the names as dict keys, so make a list first.
+        entry_names = list(self.get_entry_names())
+        # Example: "/ENTRY[entry_1]/title" is a value of the entry "entry_1".
+        filled = [
+            name
+            for name in entry_names
+            if any(
+                key.startswith(f"/ENTRY[{name}]/") and value is not None
+                for key, value in template.items()
+            )
+        ]
+        self.add_provenance(template, filled)
+
+        # Keep a /@default that the config file or the reader set.
         if template.get("/@default") is not None:
             return
-        # Some readers give the names as dict keys, so make a list first.
-        name = self.default_entry(list(self.get_entry_names()))
-        if name is None:
+        name = self.default_entry(entry_names)
+        if name in filled:
+            template["/@default"] = name
+
+    def program(self) -> tuple[str, str | None]:
+        """
+        Find the name and version of the package that this reader comes from.
+
+        Example: ``("pynxtools-xps", "0.6.0")`` for the reader of
+        pynxtools-xps, and ``("pynxtools", "0.17.0")`` for a reader that comes
+        with pynxtools. If the reader is not part of an installed package
+        (e.g. a reader in a test file), the name is its module and the
+        version is None.
+        """
+        module = type(self).__module__.split(".")[0]
+        names = importlib.metadata.packages_distributions().get(module, [])
+        if names:
+            return names[0], importlib.metadata.version(names[0])
+        # The readers that come with pynxtools are loaded from their file, so
+        # their module name is only "reader.py". Find their file instead.
+        files = [
+            Path(member.__code__.co_filename).resolve()
+            for member in vars(type(self)).values()
+            if inspect.isfunction(member)
+        ]
+        package = Path(pynxtools.__file__).resolve().parent
+        if any(package in file.parents for file in files):
+            return "pynxtools", get_pynxtools_version()
+        return module, None
+
+    def add_provenance(self, template: Template, entry_names: list[str]) -> None:
+        """
+        Write how the file was made into an NXprocess group of each entry.
+
+        The group ``/ENTRY[<name>]/PROCESS[conversion]`` gets the plugin name
+        and version, the pynxtools version, the config file and one note for
+        each input file. Example for an entry ``entry``::
+
+            /ENTRY[entry]/PROCESS[conversion]/program = "pynxtools-xps"
+            /ENTRY[entry]/PROCESS[conversion]/version = "0.6.0"
+            .../PARAMETERS[parameters]/PARAMETER[pynxtools_version] = "0.17.0"
+            .../PARAMETERS[parameters]/PARAMETER[config_file] = "config_vms.json"
+            .../NOTE[input_file_1]/file_name = "region.vms"
+            .../NOTE[input_file_1]/description = "Read with VamasParser (file version 4)."
+
+        Nothing is written if ``provenance_group`` is None, or for an entry
+        that already has this group (e.g. from the config file).
+        """
+        if self.provenance_group is None:
             return
-        # Example: "/ENTRY[entry_1]/title" is a value of the entry "entry_1".
-        # Look in each part of the template directly, so that the
-        # search can stop at the first value it finds.
-        prefix = f"/ENTRY[{name}]/"
-        for part in ("optional", "recommended", "required", "undocumented"):
-            values = template.get_optionality(part)
+        program, program_version = self.program()
+        # How each file was read, e.g. "Read with VamasParser (file version 4)."
+        read_with = {}
+        for parser, probe in self.parsed_files:
+            text = f"Read with {type(parser).__name__}"
+            version = type(parser).detect_version(probe)
+            if isinstance(version, tuple):
+                version = ".".join(str(part) for part in version)
+            if version is not None:
+                text += f" (file version {version})"
+            read_with[str(probe.path)] = text + "."
+        for name in entry_names:
+            group = f"/ENTRY[{name}]/PROCESS[{self.provenance_group}]"
+            # Skip the entry if the config file already filled the group.
             if any(
-                key.startswith(prefix) and value is not None
-                for key, value in values.items()
+                key.startswith(group + "/") and value is not None
+                for key, value in template.items()
             ):
-                template["/@default"] = name
-                return
+                continue
+            template[f"{group}/program"] = program
+            if program_version is not None:
+                template[f"{group}/version"] = program_version
+            parameters = f"{group}/PARAMETERS[parameters]"
+            template[f"{parameters}/PARAMETER[pynxtools_version]"] = (
+                get_pynxtools_version()
+            )
+            config = self.config_file
+            if config is not None:
+                # Only the file name, e.g. "config_vms.json".
+                config_name = (
+                    Path(config).name if isinstance(config, str) else config.name
+                )
+                template[f"{parameters}/PARAMETER[config_file]"] = config_name
+            # One note for each input file, numbered from 1.
+            for number, path in enumerate(self.input_files, start=1):
+                note = f"{group}/NOTE[input_file_{number}]"
+                template[f"{note}/file_name"] = Path(path).name
+                if str(Path(path)) in read_with:
+                    template[f"{note}/description"] = read_with[str(Path(path))]
 
     def check_parser_options(self, options: dict[str, Any] | None) -> dict[str, Any]:
         """
@@ -1156,7 +1255,9 @@ class MultiFormatReader(BaseReader):
         self.eln_data = {}
         self.eln_raw = {}
         self.eln_files_by_key = {}
-        parsed_files = []
+        parsed_files: list[tuple[FileParser, FileProbe]] = []
+        self.parsed_files = parsed_files
+        self.input_files = list(file_paths or [])
 
         for file_path in sorted(file_paths or [], key=get_processing_order):
             # A handler in self.extensions comes first, as before.
