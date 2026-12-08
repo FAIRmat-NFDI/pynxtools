@@ -319,6 +319,10 @@ class NexusNode(NodeMixin):
         self.parent = parent
         self.is_a = []
         self.parent_of = []
+        # (name, node_type, nx_class, hint) -> result of best_child_for
+        self._best_child_cache: dict[
+            tuple[str, str | None, str | None, str | None], NexusNode | None
+        ] = {}
         self._set_deprecated()
 
     def get_path(self) -> str:
@@ -624,7 +628,26 @@ class NexusNode(NodeMixin):
 
         Returns:
             The matching :class:`NexusNode`, or ``None``.
+
+        The result only depends on the arguments and on this node's NXDL
+        inheritance, so it is cached on the node.  Files with many entries of
+        the same application definition repeat the same lookups once per entry.
         """
+        key = (name, node_type, nx_class, hint)
+        if key not in self._best_child_cache:
+            self._best_child_cache[key] = self._find_best_child(
+                name, node_type, nx_class, hint
+            )
+        return self._best_child_cache[key]
+
+    def _find_best_child(
+        self,
+        name: str,
+        node_type: str | None,
+        nx_class: str | None,
+        hint: str | None,
+    ) -> Optional["NexusNode"]:
+        """Select the best-fitting child; see :meth:`best_child_for`."""
         children = [
             self.search_add_child_for(child)
             for child in self.get_all_direct_children_names(

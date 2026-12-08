@@ -89,3 +89,32 @@ def test_correct_extension_of_tree():
 
     nxtest_field = resolver.get(nxtest, "ENTRY/extended_field")
     assert nxtest_field is None
+
+
+def test_best_child_for_is_cached_per_node(monkeypatch):
+    """Repeated lookups return the cached result without a second search."""
+    entry = generate_tree_from("NXtest").best_child_for(
+        "my_entry", node_type="group", nx_class="NXentry"
+    )
+    assert entry is not None
+
+    calls: list[tuple] = []
+    find = NexusNode._find_best_child
+
+    def _counting(self, *args):
+        calls.append(args)
+        return find(self, *args)
+
+    monkeypatch.setattr(NexusNode, "_find_best_child", _counting)
+
+    first = entry.best_child_for("definition", node_type="field")
+    second = entry.best_child_for("definition", node_type="field")
+    missing = entry.best_child_for("not_in_schema", node_type="field")
+    missing_again = entry.best_child_for("not_in_schema", node_type="field")
+
+    assert first is not None and first is second
+    assert missing is None and missing_again is None
+    assert calls == [
+        ("definition", "field", None, None),
+        ("not_in_schema", "field", None, None),
+    ]
