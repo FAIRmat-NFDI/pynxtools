@@ -119,7 +119,8 @@ def classify_field(
 
     # v2: colon-separated @axes on a sibling signal dataset
     for key in parent.keys():
-        sibling = parent[key]
+        # ``get`` returns None for an unresolvable soft or external link.
+        sibling = parent.get(key)
         if not isinstance(sibling, h5py.Dataset):
             continue
         sig_axes = decode_if_string(sibling.attrs.get("axes"))
