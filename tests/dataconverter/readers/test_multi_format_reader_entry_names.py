@@ -22,7 +22,11 @@ import pytest
 
 from pynxtools import logger as pynx_logger
 from pynxtools.dataconverter import helpers
-from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader, is_nxdl_link
+from pynxtools.dataconverter.readers.multi.reader import (
+    MultiFormatReader,
+    for_each_entry,
+    is_nxdl_link,
+)
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
 from pynxtools.dataconverter.template import Template
@@ -115,6 +119,12 @@ def nxxas_template():
         pytest.param({"link": "data.nxs:/NXentry/x"}, False, id="external-link"),
         pytest.param({"link": ["/entry/a", "/entry/b"]}, False, id="list-of-links"),
         pytest.param("/NXentry/energy", False, id="text"),
+        pytest.param({"link": "/NXentry"}, False, id="link-to-an-entry-only"),
+        pytest.param({"link": "/nxentry/energy"}, False, id="lowercase-nx"),
+        pytest.param({"link": "/NXentry/data/x"}, False, id="mixed-classes-and-names"),
+        pytest.param({"link": None}, False, id="none-target"),
+        pytest.param({}, False, id="empty-dict"),
+        pytest.param(None, False, id="none"),
     ],
 )
 def test_is_nxdl_link(value, expected):
@@ -123,6 +133,48 @@ def test_is_nxdl_link(value, expected):
     definition. No other value does.
     """
     assert is_nxdl_link(value) == expected
+
+
+@pytest.mark.parametrize(
+    "values, entry_names, expected",
+    [
+        pytest.param(
+            {"/ENTRY/title": "A"},
+            ["scan_1", "scan_2"],
+            {"/ENTRY[scan_1]/title": "A", "/ENTRY[scan_2]/title": "A"},
+            id="one-key-per-entry",
+        ),
+        pytest.param(
+            {"/ENTRY[scan_1]/title": "A"},
+            ["scan_1", "scan_2"],
+            {"/ENTRY[scan_1]/title": "A"},
+            id="key-with-entry-name-kept",
+        ),
+        pytest.param({"/ENTRY/title": "A"}, [], {}, id="no-entries-drops-generic-keys"),
+        pytest.param(
+            {"/ENTRY": "A"}, ["scan_1"], {"/ENTRY": "A"}, id="bare-entry-key-kept"
+        ),
+        pytest.param(
+            {"/@default": "scan_1"},
+            ["scan_1"],
+            {"/@default": "scan_1"},
+            id="root-key-kept",
+        ),
+        pytest.param(
+            {"/ENTRY/NOTE[note]/ENTRY/x": "A"},
+            ["scan_1"],
+            {"/ENTRY[scan_1]/NOTE[note]/ENTRY/x": "A"},
+            id="only-first-entry-replaced",
+        ),
+        pytest.param({}, ["scan_1"], {}, id="empty"),
+    ],
+)
+def test_for_each_entry(values, entry_names, expected):
+    """
+    Each key that starts with "/ENTRY/" is written once for every entry.
+    All other keys stay as they are.
+    """
+    assert for_each_entry(values, entry_names) == expected
 
 
 @pytest.mark.parametrize(
