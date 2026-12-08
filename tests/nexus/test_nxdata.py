@@ -101,6 +101,16 @@ def test_classify_field_axis_v2_via_colon_axes(tmp_path):
         assert classify_field(ds, "q") == "axis"
 
 
+def test_classify_field_ignores_broken_external_link_sibling(tmp_path):
+    """An unresolvable external link next to the field does not raise."""
+    with h5py.File(tmp_path / "classify_field_broken_external.nxs", "w") as f:
+        g = f.create_group("entry/data")
+        g.attrs["NX_class"] = "NXdata"
+        g["missing"] = h5py.ExternalLink("does_not_exist.nxs", "/entry/data/x")
+        ds = g.create_dataset("other", data=np.zeros(10))
+        assert classify_field(ds, "other") is None
+
+
 def test_classify_field_none_when_signal_attr_absent(tmp_path):
     """No @signal attr on the NXdata group → dataset is not a signal."""
     with h5py.File(
