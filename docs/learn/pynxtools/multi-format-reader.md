@@ -362,11 +362,13 @@ class MyDataReader(MultiFormatReader):
         return entry_names[-1] if entry_names else None
 ```
 
-If your reader needs to change the filled template, override `finalize` instead of `read`. Call `super().finalize(template)` first to keep the default step:
+If your reader needs to change the filled template, override `finalize` instead of `read`. Call `super().finalize(template)` at the end to keep the default step:
 
 ```python
 class MyDataReader(MultiFormatReader):
     def finalize(self, template: Template) -> None:
-        super().finalize(template)
         template["/ENTRY[entry]/program_name"] = "my-data-reader"
+        super().finalize(template)
 ```
+
+Use `finalize` sparingly. Each loop over the whole template takes time. A value that depends on only one key is better set earlier, in the config file or in `get_data`. If your reader sets `/@default` itself before it calls `super().finalize(template)`, the default step does not look at the template at all.

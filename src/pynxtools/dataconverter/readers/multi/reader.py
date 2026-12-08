@@ -885,7 +885,8 @@ class MultiFormatReader(BaseReader):
 
         A reader can override this method to change the filled template,
         instead of overriding ``read``. Call ``super().finalize(template)``
-        first to keep the default step.
+        at the end to keep the default step. If the reader already sets
+        ``/@default``, the default step does not look at the template.
         """
         if template.get("/@default") is not None:
             return
@@ -894,12 +895,17 @@ class MultiFormatReader(BaseReader):
         if name is None:
             return
         # Example: "/ENTRY[entry_1]/title" is a value of the entry "entry_1".
+        # Look in each part of the template directly, so that the
+        # search can stop at the first value it finds.
         prefix = f"/ENTRY[{name}]/"
-        if any(
-            key.startswith(prefix) and value is not None
-            for key, value in template.items()
-        ):
-            template["/@default"] = name
+        for part in ("optional", "recommended", "required", "undocumented"):
+            values = template.get_optionality(part)
+            if any(
+                key.startswith(prefix) and value is not None
+                for key, value in values.items()
+            ):
+                template["/@default"] = name
+                return
 
     def check_parser_options(self, options: dict[str, Any] | None) -> dict[str, Any]:
         """

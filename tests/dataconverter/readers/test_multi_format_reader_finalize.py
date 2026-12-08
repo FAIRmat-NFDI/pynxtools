@@ -55,6 +55,16 @@ class FinalizeReader(TwoEntryReader):
         super().finalize(template)
 
 
+class NestedDefaultsReader(TwoEntryReader):
+    """A reader that sets defaults inside entry_1, like xps does for fits."""
+
+    def finalize(self, template):
+        """Set the defaults inside entry_1, then do the default steps."""
+        template["/ENTRY[entry_1]/@default"] = "instrument"
+        template["/ENTRY[entry_1]/INSTRUMENT[instrument]/@default"] = "detector"
+        super().finalize(template)
+
+
 def read_with_config(tmp_path, reader_class, config, **kwargs):
     """Write the config into a file, read with it and return the template."""
     config_file = tmp_path / "config.json"
@@ -112,3 +122,39 @@ def test_a_reader_can_add_its_own_last_steps(tmp_path):
 
     assert template["/ENTRY[entry_1]/note"] == "added in finalize"
     assert template["/@default"] == "entry_1"
+
+
+@pytest.mark.parametrize(
+    "reader_class, config, expected",
+    [
+        pytest.param(
+            TwoEntryReader,
+            {"/ENTRY/title": "A title", "/ENTRY/@default": "data"},
+            {
+                "/@default": "entry_1",
+                "/ENTRY[entry_1]/@default": "data",
+                "/ENTRY[entry_2]/@default": "data",
+            },
+            id="config-file-sets-defaults-inside-entries",
+        ),
+        pytest.param(
+            NestedDefaultsReader,
+            {"/ENTRY/title": "A title"},
+            {
+                "/@default": "entry_1",
+                "/ENTRY[entry_1]/@default": "instrument",
+                "/ENTRY[entry_1]/INSTRUMENT[instrument]/@default": "detector",
+            },
+            id="reader-sets-defaults-inside-an-entry",
+        ),
+    ],
+)
+def test_nested_defaults(tmp_path, reader_class, config, expected):
+    """
+    Defaults inside the entries stay as they are, and /@default
+    still names the first entry.
+    """
+    template = read_with_config(tmp_path, reader_class, config)
+
+    for key, value in expected.items():
+        assert template[key] == value
