@@ -12,13 +12,18 @@ After the template is filled, ``finalize`` adds the group
 its version, the pynxtools version, the config file and the input files.
 """
 
+import importlib.metadata
 import json
 
 import pytest
 
 from pynxtools.dataconverter.convert import get_reader
 from pynxtools.dataconverter.helpers import get_pynxtools_version
-from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader
+from pynxtools.dataconverter.readers.multi import reader as multi_reader
+from pynxtools.dataconverter.readers.multi.reader import (
+    MultiFormatReader,
+    filled_entry_names,
+)
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
 from pynxtools.dataconverter.template import Template
@@ -110,6 +115,63 @@ def test_program_of_a_reader_from_pynxtools():
     assert reader.program() == ("pynxtools", get_pynxtools_version())
 
 
+class PintReader(MultiFormatReader):
+    """A reader that looks like it comes from the installed package pint."""
+
+
+PintReader.__module__ = "pint.reader"
+
+
+def test_program_of_a_reader_from_a_package(monkeypatch):
+    """
+    The package is found from the module name, without reading every
+    installed package.
+    """
+
+    def read_every_package():
+        raise AssertionError("This reads every installed package.")
+
+    multi_reader.packages_by_module.cache_clear()
+    monkeypatch.setattr(
+        importlib.metadata, "packages_distributions", read_every_package
+    )
+
+    name, version = PintReader().program()
+
+    assert name.lower() == "pint"
+    assert version == importlib.metadata.version("pint")
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        pytest.param(
+            {"/ENTRY[entry_1]/title": "A", "/ENTRY[entry_2]/title": "B"},
+            ["entry_1", "entry_2"],
+            id="all-entries",
+        ),
+        pytest.param(
+            {"/ENTRY[entry_1]/title": "A", "/ENTRY[entry_2]/title": None},
+            ["entry_1"],
+            id="entry-with-only-none",
+        ),
+        pytest.param(
+            {"/ENTRY[entry_2]/title": "B", "/ENTRY[other]/title": "C"},
+            ["entry_2"],
+            id="unknown-entry-is-ignored",
+        ),
+        pytest.param({"/@default": "entry_1"}, [], id="no-entry-values"),
+    ],
+)
+def test_filled_entry_names(values, expected):
+    """Only entries with at least one value that is not None are listed."""
+    template = Template()
+    for key, value in values.items():
+        template[key] = value
+
+    assert filled_entry_names(template, ["entry_1", "entry_2"]) == expected
+
+
 @pytest.mark.parametrize(
     "reader_class, config, expected",
     [
@@ -139,7 +201,7 @@ def test_program_of_a_reader_from_pynxtools():
 def test_no_provenance_group_added(tmp_path, reader_class, config, expected):
     """
     No group is added if the entry got no values, or if the reader switches
-    the group off. If the config file already fills the group, nothing is
+    the group off. If the config file already gives the program, nothing is
     added to it.
     """
     template = read_spectrum(tmp_path, reader_class, config)

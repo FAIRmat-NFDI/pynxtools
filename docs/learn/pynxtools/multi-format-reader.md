@@ -382,7 +382,7 @@ entry/conversion                   (NXprocess)
 - `parameters` holds the pynxtools version and the name of the config file.
 - There is one `input_file_...` for each input file. If a file parser read the file, `description` says which parser it was and which file version it found.
 
-`finalize` adds the group only to entries that got values. If the config file already fills the group, nothing is added. To give the group another name, or to switch it off, set `provenance_group` in your reader:
+`finalize` adds the group only to entries that got values. If the config file already gives the `program` of the group, nothing is added. To give the group another name, or to switch it off, set `provenance_group` in your reader:
 
 ```python
 class MyDataReader(MultiFormatReader):
@@ -394,7 +394,7 @@ The plugin tests (`ReaderTest`) do not compare the two version values, because t
 
 ### Your own last steps
 
-If your reader needs to change the filled template, override `finalize` instead of `read`. Call `super().finalize(template)` first to keep the default steps:
+If your reader needs to change the filled template, override `finalize` instead of `read`. Call `super().finalize(template)` at the end to keep the default steps:
 
 ```python
 class MyDataReader(MultiFormatReader):
@@ -403,4 +403,4 @@ class MyDataReader(MultiFormatReader):
         super().finalize(template)
 ```
 
-Use `finalize` sparingly. Each loop over the whole template takes time. A value that depends on only one key is better set earlier, in the config file or in `get_data`. If your reader sets `/@default` itself before it calls `super().finalize(template)`, the default step does not look at the template at all.
+Use `finalize` sparingly. Each loop over the whole template takes time. A value that depends on only one key is better set earlier, in the config file or in `get_data`. The default steps go through the template once, to find the entries that got values. This stops as soon as every entry has a value.
