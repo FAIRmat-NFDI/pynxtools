@@ -311,6 +311,27 @@ def get_data(self, key: str, path: str) -> Any:
         logger.warning(f"No axis name corresponding to the path {path}.")
 ```
 
+## Choosing what NeXus viewers show first
+
+NeXus viewers open the group that `@default` names. The reader sets the top-level `/@default` to the first entry for you. Defaults inside an entry, usually the name of an `NXdata` group, can go in the config file:
+
+```json title="config_file.json"
+{
+  "/ENTRY/@default": "data"
+}
+```
+
+If a default depends on the data, set it in `finalize`. Call `super().finalize(template)` at the end, so that the reader still sets `/@default`:
+
+```python title="reader.py"
+def finalize(self, template: Template) -> None:
+    """Show the instrument first, but only if the file had a count time."""
+    count_time = "/ENTRY[entry]/INSTRUMENT[instrument]/DETECTOR[detector]/count_time"
+    if template.get(count_time) is not None:
+        template["/ENTRY[entry]/@default"] = "instrument"
+    super().finalize(template)
+```
+
 ## Bringing it all together
 
 Et voilà! That's all we need to read in our data and populate the `NXsimple` template. Our final reader looks like this:
