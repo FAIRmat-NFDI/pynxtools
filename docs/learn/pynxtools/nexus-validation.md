@@ -35,13 +35,7 @@ During [data conversion](dataconverter-and-readers.md) within `pynxtools`, befor
 
 It is also possible to define in the data conversion process whether the data shall be [compressed in the HDF5 file](https://docs.hdfgroup.org/archive/support/HDF5/faq/compression.html). Warnings are logged if the given compression strength (which must be between 0 and 9) is incorrect.
 
-During data conversion, the validation keeps its output short:
-
-- Warnings are always shown.
-- Most info messages, for example about values of open enumerations, are only shown with `pynx convert --verbose`.
-- Two info messages are always shown: a group without `NX_class`, because it is not validated at all, and a `custom` attribute that the validation added to the data.
-
-`pynx validate` always shows all messages.
+During data conversion, the validation shows all warnings and info messages, with one exception. Some fields have an open list of suggested values (an open enumeration). If you use a value that is not in the list and set its `custom` attribute to `true`, you already know that the value is not in the list. So this info message is only shown with `pynx convert --verbose`. `pynx validate` always shows all messages.
 
 Since the validation is performed during the conversion, it is possible to automatically correct the data: as a convenience feature, any instance data that produces invalid files (e.g., when an HDF5 field would be named the same as a group in the NeXus definitions) are removed before writing the files. In addition, if a mismatch between the data type of the instance and the concept is detected, we convert these values silently if possible. As an example, we convert from int to float or from the string representation of bools (`"true"`/`"false"`) to actual booleans.
 

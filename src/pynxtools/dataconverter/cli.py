@@ -201,7 +201,7 @@ def list_keys(file_path: str, output: str = None):
     is_flag=True,
     default=False,
     help="Show all messages: each config key that found no value, metadata "
-    "that no config key used, and all INFO messages of the validation.",
+    "that no config key used, and values that are marked as custom.",
 )
 @click.option(
     "--parser-option",

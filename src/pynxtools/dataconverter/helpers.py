@@ -140,7 +140,7 @@ class Collector:
         }
 
         self.logging = True
-        # Without verbose, most INFO messages are not logged, see collect_and_log.
+        # Without verbose, one INFO message is not logged, see collect_and_log.
         self.verbose = True
 
     def _log(self, path: str, log_type: ValidationProblem, value: Any | None, *args):
@@ -353,13 +353,10 @@ class Collector:
             ValidationProblem.OpenEnumWithMissingCustom,
             ValidationProblem.NXdataOutdatedConvention,
         ):
-            # Two INFO messages are always shown: a group that is not
-            # validated at all, and a "custom" attribute that was added.
-            always_shown = log_type in (
-                ValidationProblem.MissingNXclass,
-                ValidationProblem.OpenEnumWithMissingCustom,
-            )
-            show = self.verbose or always_shown
+            # Without verbose, one INFO message is hidden: a value outside an
+            # open enumeration that the user marked with custom=True on purpose.
+            hidden = log_type == ValidationProblem.OpenEnumWithCustom
+            show = self.verbose or not hidden
             if self.logging and show and message not in self.data["info"]:
                 self._log(path, log_type, value, *args, **kwargs)
             self.data["info"].add(message)

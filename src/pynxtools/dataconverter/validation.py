@@ -965,9 +965,8 @@ def validate_dict_against(
             and just check if the required fields are properly set.
             Defaults to False.
         verbose (bool, optional):
-            Log all INFO messages, e.g. units without documentation.
-            If False, only two INFO messages are logged: groups without
-            NX_class and "custom" attributes that were added.
+            Log all INFO messages. If False, the INFO message about a value
+            outside an open enumeration that has custom=True is not logged.
             Warnings are always logged. Defaults to True.
 
     Returns:

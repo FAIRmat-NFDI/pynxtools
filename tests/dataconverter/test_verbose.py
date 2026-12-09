@@ -149,28 +149,48 @@ def test_suppress_warning_is_deprecated(tmp_path, pynx_caplog):
 
 
 @pytest.mark.parametrize(
-    "problem, verbose, logged",
+    "problem, args, verbose, logged",
     [
         pytest.param(
-            ValidationProblem.UnitWithoutDocumentation, False, False, id="hidden"
+            ValidationProblem.OpenEnumWithCustom,
+            ("my_value",),
+            False,
+            False,
+            id="custom-set-by-user-hidden",
         ),
         pytest.param(
-            ValidationProblem.UnitWithoutDocumentation, True, True, id="verbose"
+            ValidationProblem.OpenEnumWithCustom,
+            ("my_value",),
+            True,
+            True,
+            id="custom-set-by-user-verbose",
         ),
         pytest.param(
-            ValidationProblem.MissingNXclass, False, True, id="always-no-nx-class"
+            ValidationProblem.OpenEnumWithMissingCustom,
+            ("my_value", True),
+            False,
+            True,
+            id="custom-missing-shown",
+        ),
+        pytest.param(
+            ValidationProblem.UnitWithoutDocumentation,
+            (),
+            False,
+            True,
+            id="unit-without-documentation-shown",
         ),
     ],
 )
-def test_info_messages_of_the_validation(pynx_caplog, problem, verbose, logged):
+def test_info_messages_of_the_validation(pynx_caplog, problem, args, verbose, logged):
     """
-    Without verbose, the validation hides its INFO messages, except a few that
-    are always shown, e.g. for a group that is not validated at all.
+    The validation shows its INFO messages, also without verbose. Only one is
+    hidden without verbose: a value outside an open enumeration that the user
+    marked with custom=True on purpose.
     """
     collector = Collector()
     collector.verbose = verbose
 
-    collector.collect_and_log("/entry/data/x/@units", problem, "eV")
+    collector.collect_and_log("/entry/data/mode", problem, ["a", "b"], *args)
 
     assert bool(info_messages(pynx_caplog)) == logged
 
