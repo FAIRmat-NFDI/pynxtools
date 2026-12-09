@@ -846,9 +846,9 @@ class MultiFormatReader(BaseReader):
         Return the names of the NeXus entries to write.
 
         Each name replaces ``/ENTRY/`` in the config file with
-        ``/ENTRY[<name>]/``. By default, these are the names of the entries
-        that the file parsers read, e.g. ``["entry_1", "entry_2"]``. If no
-        file parser read anything, it is ``["entry"]``.
+        ``/ENTRY[<name>]/``. By default, these are the names of the parsed
+        entries (the keys of ``self.parsed``), e.g. ``["entry_1", "entry_2"]``.
+        If no file parser returned anything, it is ``["entry"]``.
         """
         return list(self.parsed) or ["entry"]
 

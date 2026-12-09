@@ -239,7 +239,7 @@ In case there is the need for any post-processing on the data and/or config dict
     return template
 ```
 
-Next, the template is filled from the config dict using the data. By default, `get_entry_names` returns the names of the entries that the `file_parsers` read, or `["entry"]` if there are none. Readers without `file_parsers` that write more than one entry must implement `get_entry_names`, which shall return a list of all entry names. The `fill_from_config` method iterates through all of the them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
+Next, the template is filled from the config dict using the data. `get_entry_names` returns the names of the NeXus entries to write. A file parser does not build NeXus entries: it only returns the parsed data, one parsed entry per measurement. By default, the reader writes one NeXus entry for each parsed entry and uses the same names (the keys of `self.parsed`), or `["entry"]` if no file parser returned anything. Readers without `file_parsers` that write more than one entry must implement `get_entry_names`, which shall return a list of all entry names. The `fill_from_config` method iterates through all of them and replaces the generic `/ENTRY/` in the config file by keys of the form `/ENTRY[my-entry]/` to fill the template.
 
 Here, we are using **callbacks**, which are used to bring in data based on `@`-prefixes in the config file. These are defined in the reader's ``__init__`` call using the `pynxtools.dataconverter.readers.multi.ParseJsonCallbacks` class:
 

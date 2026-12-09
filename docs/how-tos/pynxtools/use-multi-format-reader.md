@@ -313,7 +313,7 @@ def get_data(self, key: str, path: str) -> Any:
 
 ## Choosing what NeXus viewers show first
 
-NeXus viewers open the group that `@default` names. The reader sets the top-level `/@default` to the first entry for you. Defaults inside an entry can go in the config file:
+NeXus viewers open the group that `@default` names. The reader sets the top-level `/@default` to the first entry for you. Defaults inside an entry, usually the name of an `NXdata` group, can go in the config file:
 
 ```json title="config_file.json"
 {
