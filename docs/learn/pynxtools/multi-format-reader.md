@@ -58,7 +58,7 @@ def read(
 
 An empty `Template` object is initialized that later gets filled from the data files later.
 
-The template that the reader gets already has every path of the application definition, all under the placeholder NeXus entry `entry`. Only the links of the application definition have a value, for example `{"link": "/NXentry/energy"}` in NXxas. Their target is a path of NeXus classes, not a path in the file, so such a link never works. The reader removes these links first. Write the links you need in the config file, with `@link:`.
+The template that the reader gets already has every path of the application definition, all under the placeholder NeXus entry `entry`. None of these paths has a value yet. This also holds for links that the application definition defines directly, with an NXDL `link` element: their target in the NXDL, for example `/NXentry/energy` in NXxas, is a path of NeXus classes, not a path in the file, so pynxtools cannot write it as a link. Write the links you need in the config file, with `@link:`.
 
 ```python title="multi/reader.py"
     template = Template(overwrite_keys=self.overwrite_keys)

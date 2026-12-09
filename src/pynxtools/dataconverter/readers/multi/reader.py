@@ -274,25 +274,6 @@ def filled_entry_names(template: Template, entry_names: list[str]) -> list[str]:
     return [name for name in entry_names if name not in remaining]
 
 
-def is_nxdl_link(value: Any) -> bool:
-    """
-    Check if a value is a link from the application definition.
-
-    Before the reader runs, pynxtools puts the links of the application
-    definition into the empty template, e.g. ``{"link": "/NXentry/energy"}``.
-    Their target is a path of NeXus classes, not a path in the file, so such
-    a link never works.
-    """
-    if not isinstance(value, dict) or not isinstance(value.get("link"), str):
-        return False
-    # Example: "/NXentry/NXinstrument/detector:NXdetector/data" has the groups
-    # "NXentry", "NXinstrument" and "detector:NXdetector". All are NeXus classes.
-    groups = value["link"].strip("/").split("/")[:-1]
-    return bool(groups) and all(
-        group.startswith("NX") or ":NX" in group for group in groups
-    )
-
-
 def for_each_entry(values: dict[str, Any], entry_names: list[str]) -> dict[str, Any]:
     """
     Write each key that starts with ``/ENTRY/`` once for every entry.
@@ -1272,11 +1253,6 @@ class MultiFormatReader(BaseReader):
         self.overwrite_keys = self.kwargs.get("overwrite_keys", self.overwrite_keys)
 
         template = Template(template=template, overwrite_keys=self.overwrite_keys)
-        # Remove the links from the application definition, because they
-        # never work (see is_nxdl_link). Links from the config file come later.
-        for key, value in list(template.items()):
-            if is_nxdl_link(value):
-                del template[key]
 
         # 1. Objects — before file dispatch so handlers can build on them.
         if objects is not None:

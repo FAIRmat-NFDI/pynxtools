@@ -10,7 +10,7 @@ Tests for how the MultiFormatReader uses entry names.
 In these tests, a file parser reads entries such as "scan_1" and "scan_2".
 The tests check three things:
 
-- Links from the application definition, which can never work, are removed.
+- No links from the application definition end up in the template.
 - Keys that start with "/ENTRY/" are written for every entry.
 - A warning is given when the ELN file names an entry that does not exist.
 """
@@ -25,7 +25,6 @@ from pynxtools.dataconverter import helpers
 from pynxtools.dataconverter.readers.multi.reader import (
     MultiFormatReader,
     for_each_entry,
-    is_nxdl_link,
 )
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
@@ -97,42 +96,12 @@ def nxxas_template():
     """
     Make the empty NXxas template, as pynxtools does before the reader runs.
 
-    It has two links from the application definition, under the entry "entry".
+    NXxas defines two links. The template has their paths, without a value.
     """
     nxdl_root, _ = helpers.get_nxdl_root_and_path("NXxas")
     template = Template()
     helpers.generate_template_from_nxdl(nxdl_root, template)
     return template
-
-
-@pytest.mark.parametrize(
-    "value, expected",
-    [
-        pytest.param({"link": "/NXentry/energy"}, True, id="nxdl-link"),
-        pytest.param({"link": "NXentry/NXdata/x"}, True, id="nxdl-link-no-slash"),
-        pytest.param(
-            {"link": "/NXentry/NXinstrument/detector:NXdetector/data"},
-            True,
-            id="nxdl-link-with-a-group-name",
-        ),
-        pytest.param({"link": "/entry/energy"}, False, id="link-in-the-file"),
-        pytest.param({"link": "data.nxs:/NXentry/x"}, False, id="external-link"),
-        pytest.param({"link": ["/entry/a", "/entry/b"]}, False, id="list-of-links"),
-        pytest.param("/NXentry/energy", False, id="text"),
-        pytest.param({"link": "/NXentry"}, False, id="link-to-an-entry-only"),
-        pytest.param({"link": "/nxentry/energy"}, False, id="lowercase-nx"),
-        pytest.param({"link": "/NXentry/data/x"}, False, id="mixed-classes-and-names"),
-        pytest.param({"link": None}, False, id="none-target"),
-        pytest.param({}, False, id="empty-dict"),
-        pytest.param(None, False, id="none"),
-    ],
-)
-def test_is_nxdl_link(value, expected):
-    """
-    A link whose target is a path of NeXus classes comes from the application
-    definition. No other value does.
-    """
-    assert is_nxdl_link(value) == expected
 
 
 @pytest.mark.parametrize(
@@ -183,7 +152,7 @@ def test_for_each_entry(values, entry_names, expected):
         pytest.param(
             {"/ENTRY/title": "@attrs:title"},
             {},
-            id="nxdl-links-are-removed",
+            id="no-links-from-the-nxdl",
         ),
         pytest.param(
             {
@@ -200,8 +169,8 @@ def test_for_each_entry(values, entry_names, expected):
 )
 def test_nxdl_links(tmp_path, config, expected):
     """
-    The links from the application definition are removed. A link from the
-    config file is written for every entry.
+    The template from the application definition has no links. A link from
+    the config file is written for every entry.
     """
     template = read_scans(
         tmp_path, ScanReader, ["scan_1", "scan_2"], config, template=nxxas_template()
