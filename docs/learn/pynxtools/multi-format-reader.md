@@ -351,7 +351,7 @@ class MyDataReader(MultiFormatReader):
     self.finalize(template)
 ```
 
-After the template is filled, `read` calls `finalize(template)`. By default, it does two things: it writes where the file comes from (see below), and it sets `/@default` to the entry that NeXus viewers open first. It sets `/@default` only if nothing set it yet (e.g. the config file), and only if that entry got any value.
+After the template is filled, `read` calls `finalize(template)`. By default, it does two things: it writes how the file was created (see below), and it sets `/@default` to the entry that NeXus viewers open first. It sets `/@default` only if nothing set it yet (e.g. the config file), and only if that entry contains values.
 
 The entry comes from `default_entry(entry_names)`, which returns the first entry by default. A reader can override it to choose another entry:
 
@@ -362,7 +362,7 @@ class MyDataReader(MultiFormatReader):
         return entry_names[-1] if entry_names else None
 ```
 
-### Where the file comes from
+### How the file was created
 
 Each entry also gets a group that says how the NeXus file was made. Anyone who opens the file later can see which plugin and which input files it came from. For an XPS file, it looks like this:
 
@@ -378,16 +378,16 @@ entry/conversion                   (NXprocess)
     description       = Read with VamasParser (file version 4).
 ```
 
-- `program` and `version` name the plugin. pynxtools finds them by itself.
+- `program` and `version` name the plugin. pynxtools takes them from the installed plugin package when it loads the reader.
 - `parameters` holds the pynxtools version and the name of the config file.
 - There is one `input_file_...` for each input file. If a file parser read the file, `description` says which parser it was and which file version it found.
 
-`finalize` adds the group only to entries that got values. If the config file already gives the `program` of the group, nothing is added. To give the group another name, or to switch it off, set `provenance_group` in your reader:
+`finalize` adds the group only to entries that contain values. If the config file already gives the `program` of the group, nothing is added. To give the group another name, or to switch it off, set `provenance_group_name` in your reader:
 
 ```python
 class MyDataReader(MultiFormatReader):
     # Write no group about how the file was made.
-    provenance_group = None
+    provenance_group_name = None
 ```
 
 The plugin tests (`ReaderTest`) do not compare the two version values, because they change with every release.
@@ -403,4 +403,5 @@ class MyDataReader(MultiFormatReader):
         super().finalize(template)
 ```
 
-Use `finalize` sparingly. Each loop over the whole template takes time. A value that depends on only one key is better set earlier, in the config file or in `get_data`. The default steps go through the template once, to find the entries that got values. This stops as soon as every entry has a value.
+!!! warning "Attention"
+    Use `finalize` sparingly. Each loop over the whole template takes time. A value that depends on only one key is better set earlier, in the config file or in `get_data`. The default steps go through the template once, to find the entries that contain values. This stops as soon as every entry has a value.

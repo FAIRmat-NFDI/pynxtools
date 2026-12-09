@@ -8,9 +8,6 @@
 
 import ast
 import datetime
-import functools
-import importlib.metadata
-import inspect
 import logging
 import os
 import re
@@ -24,7 +21,6 @@ from typing import Any, ClassVar, Union
 import xarray as xr
 import yaml
 
-import pynxtools
 from pynxtools.dataconverter.helpers import get_pynxtools_version
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser, did_you_mean
@@ -251,40 +247,31 @@ def resolve_special_keys(
         new_entry_dict[key] = {"link": new_entry_dict[key][6:]}
 
 
-@functools.cache
-def packages_by_module() -> dict[str, list[str]]:
-    """
-    Find the installed packages of each module, e.g. ``{"yaml": ["PyYAML"]}``.
-
-    This reads every installed package, which takes time, so the result is
-    kept for the next call.
-    """
-    return dict(importlib.metadata.packages_distributions())
-
-
 def filled_entry_names(template: Template, entry_names: list[str]) -> list[str]:
     """
-    Find the entries that got at least one value, in one pass over the template.
+    Find the entries that contain at least one value, in one pass over the template.
 
     Example: if the template has ``/ENTRY[entry_1]/title = "A title"`` and
     only None values for ``entry_2``, this returns ``["entry_1"]`` for
     ``["entry_1", "entry_2"]``.
     """
-    wanted = set(entry_names)
-    found: set[str] = set()
+    # The entries that have no value yet.
+    remaining = set(entry_names)
+    if not remaining:
+        return []
+    prefix = "/ENTRY["
     # Look in each part of the template directly, so that the search
     # can stop as soon as every entry has a value.
     for part in ("optional", "recommended", "required", "undocumented"):
         for key, value in template.get_optionality(part).items():
-            if value is None or not key.startswith("/ENTRY["):
+            if value is None or not key.startswith(prefix):
                 continue
             # Example: "/ENTRY[entry_1]/title" belongs to the entry "entry_1".
-            name = key[len("/ENTRY[") : key.find("]")]
-            if name not in found:
-                found.add(name)
-                if wanted <= found:
-                    return list(entry_names)
-    return [name for name in entry_names if name in found]
+            name = key[len(prefix) : key.find("]", len(prefix))]
+            remaining.discard(name)
+            if not remaining:
+                return list(entry_names)
+    return [name for name in entry_names if name not in remaining]
 
 
 def fill_from_config(
@@ -446,7 +433,7 @@ class MultiFormatReader(BaseReader):
     parser_configs: ClassVar[dict[type[FileParser], Traversable]] = {}
     # The name of the NXprocess group in each entry that says how the file
     # was made, e.g. /ENTRY[entry]/PROCESS[conversion]. None writes no group.
-    provenance_group: ClassVar[str | None] = "conversion"
+    provenance_group_name: ClassVar[str | None] = "conversion"
     kwargs: dict[str, Any] | None = None
     overwrite_keys: bool = True
     config_file: str | Path | Traversable | None = None
@@ -926,7 +913,7 @@ class MultiFormatReader(BaseReader):
         """
         Do the last steps after the template is filled from the config file.
 
-        By default, it does two things for the entries that got any value:
+        By default, it does two things for the entries that contain values:
 
         1. It adds a group that says how the file was made (see
            ``add_provenance``).
@@ -949,41 +936,6 @@ class MultiFormatReader(BaseReader):
         if name in filled:
             template["/@default"] = name
 
-    def program(self) -> tuple[str, str | None]:
-        """
-        Find the name and version of the package that this reader comes from.
-
-        Example: ``("pynxtools-xps", "0.6.0")`` for the reader of
-        pynxtools-xps, and ``("pynxtools", "0.17.0")`` for a reader that comes
-        with pynxtools. If the reader is not part of an installed package
-        (e.g. a reader in a test file), the name is its module and the
-        version is None.
-        """
-        module = type(self).__module__.split(".")[0]
-        # Most packages have the name of their module, e.g. the module
-        # "pynxtools_xps" comes from the package "pynxtools-xps".
-        try:
-            package = importlib.metadata.distribution(module)
-            return package.metadata["Name"], package.version
-        except importlib.metadata.PackageNotFoundError:
-            pass
-        # The readers that come with pynxtools are loaded from their file, so
-        # their module name is only "reader.py". Find their file instead.
-        files = [
-            Path(member.__code__.co_filename).resolve()
-            for member in vars(type(self)).values()
-            if inspect.isfunction(member)
-        ]
-        folder = Path(pynxtools.__file__).resolve().parent
-        if any(folder in file.parents for file in files):
-            return "pynxtools", get_pynxtools_version()
-        # Some packages have another name than their module. To find them,
-        # Python reads every installed package, so this is the last try.
-        names = packages_by_module().get(module, [])
-        if names:
-            return names[0], importlib.metadata.version(names[0])
-        return module, None
-
     def add_provenance(self, template: Template, entry_names: list[str]) -> None:
         """
         Write how the file was made into an NXprocess group of each entry.
@@ -999,10 +951,10 @@ class MultiFormatReader(BaseReader):
             .../NOTE[input_file_1]/file_name = "region.vms"
             .../NOTE[input_file_1]/description = "Read with VamasParser (file version 4)."
 
-        Nothing is written if ``provenance_group`` is None, or for an entry
+        Nothing is written if ``provenance_group_name`` is None, or for an entry
         that already has a program in this group (e.g. from the config file).
         """
-        if self.provenance_group is None:
+        if self.provenance_group_name is None:
             return
         program, program_version = self.program()
         # How each file was read, e.g. "Read with VamasParser (file version 4)."
@@ -1017,7 +969,7 @@ class MultiFormatReader(BaseReader):
             read_with[str(probe.path)] = text + "."
         pynxtools_version = get_pynxtools_version()
         for name in entry_names:
-            group = f"/ENTRY[{name}]/PROCESS[{self.provenance_group}]"
+            group = f"/ENTRY[{name}]/PROCESS[{self.provenance_group_name}]"
             # Skip the entry if the config file already gave the program.
             if template.get(f"{group}/program") is not None:
                 continue

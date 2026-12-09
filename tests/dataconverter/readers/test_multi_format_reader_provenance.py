@@ -12,14 +12,14 @@ After the template is filled, ``finalize`` adds the group
 its version, the pynxtools version, the config file and the input files.
 """
 
-import importlib.metadata
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from pynxtools.dataconverter import convert
 from pynxtools.dataconverter.convert import get_reader
 from pynxtools.dataconverter.helpers import get_pynxtools_version
-from pynxtools.dataconverter.readers.multi import reader as multi_reader
 from pynxtools.dataconverter.readers.multi.reader import (
     MultiFormatReader,
     filled_entry_names,
@@ -62,7 +62,7 @@ class SpectrumReader(MultiFormatReader):
 class NoProvenanceReader(SpectrumReader):
     """The same reader, but it does not add the group."""
 
-    provenance_group = None
+    provenance_group_name = None
 
 
 def read_spectrum(tmp_path, reader_class, config):
@@ -115,31 +115,56 @@ def test_program_of_a_reader_from_pynxtools():
     assert reader.program() == ("pynxtools", get_pynxtools_version())
 
 
-class PintReader(MultiFormatReader):
-    """A reader that looks like it comes from the installed package pint."""
+# The first part of the module name of this test file, e.g. "tests".
+TEST_MODULE = __name__.split(".")[0]
 
 
-PintReader.__module__ = "pint.reader"
+class PluginReader(SpectrumReader):
+    """A reader that knows its package, as if get_reader had loaded it."""
+
+    program_info = ("pynxtools-spectrum", "1.0")
 
 
-def test_program_of_a_reader_from_a_package(monkeypatch):
+class ChildReader(PluginReader):
+    """A reader based on PluginReader that get_reader never loaded."""
+
+
+@pytest.mark.parametrize(
+    "reader_class, expected",
+    [
+        pytest.param(
+            PluginReader, ("pynxtools-spectrum", "1.0"), id="set-on-the-reader"
+        ),
+        pytest.param(SpectrumReader, (TEST_MODULE, None), id="not-set"),
+        pytest.param(ChildReader, (TEST_MODULE, None), id="not-taken-from-parent"),
+    ],
+)
+def test_program(reader_class, expected):
     """
-    The package is found from the module name, without reading every
-    installed package.
+    The program is the package that get_reader found for the reader. A
+    reader that get_reader did not load gives its module and no version.
     """
+    assert reader_class().program() == expected
 
-    def read_every_package():
-        raise AssertionError("This reads every installed package.")
 
-    multi_reader.packages_by_module.cache_clear()
-    monkeypatch.setattr(
-        importlib.metadata, "packages_distributions", read_every_package
+def test_program_of_a_reader_from_a_plugin(monkeypatch):
+    """get_reader takes the package name and version from the entry point."""
+
+    class MyPluginReader(SpectrumReader):
+        """A reader that a plugin registered."""
+
+    package = SimpleNamespace(metadata={"Name": "pynxtools-spectrum"}, version="1.2.3")
+    plugin = SimpleNamespace(
+        name="my_plugin", load=lambda: MyPluginReader, dist=package
     )
+    monkeypatch.setattr(convert, "entry_points", lambda group: [plugin])
+    get_reader.cache_clear()
+    try:
+        reader = get_reader("my_plugin")()
+    finally:
+        get_reader.cache_clear()
 
-    name, version = PintReader().program()
-
-    assert name.lower() == "pint"
-    assert version == importlib.metadata.version("pint")
+    assert reader.program() == ("pynxtools-spectrum", "1.2.3")
 
 
 @pytest.mark.parametrize(
