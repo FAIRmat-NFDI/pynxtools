@@ -274,6 +274,25 @@ def filled_entry_names(template: Template, entry_names: list[str]) -> list[str]:
     return [name for name in entry_names if name not in remaining]
 
 
+def for_each_entry(values: dict[str, Any], entry_names: list[str]) -> dict[str, Any]:
+    """
+    Write each key that starts with ``/ENTRY/`` once for every entry.
+
+    Example: for the entries ``scan_1`` and ``scan_2``, the key
+    ``/ENTRY/title`` becomes ``/ENTRY[scan_1]/title`` and
+    ``/ENTRY[scan_2]/title``. A key with an entry name, e.g.
+    ``/ENTRY[scan_1]/title``, stays as it is.
+    """
+    result: dict[str, Any] = {}
+    for key, value in values.items():
+        if not key.startswith("/ENTRY/"):
+            result[key] = value
+            continue
+        for name in entry_names:
+            result[key.replace("/ENTRY/", f"/ENTRY[{name}]/", 1)] = value
+    return result
+
+
 def fill_from_config(
     config_dict: dict[str, Any],
     entry_names: list[str],
@@ -898,6 +917,27 @@ class MultiFormatReader(BaseReader):
         """
         return None
 
+    def check_eln_entry_names(self, entry_names: list[str]) -> None:
+        """
+        Warn if the ELN file has a section for an entry that does not exist.
+
+        A section ``ENTRY[scan_2]:`` in the ELN file gives values for the
+        entry ``scan_2`` only. If no entry has that name, e.g. because of a
+        typo like ``ENTRY[scan_22]:``, these values are never used. The
+        warning tells the user about it.
+        """
+        # Example: the key "/ENTRY[scan_2]/title" gives the name "scan_2".
+        eln_names = {
+            match.group(1)
+            for key in self.eln_data
+            if (match := re.match(r"^/ENTRY\[([^\]]+)\]/", key))
+        }
+        for name in sorted(eln_names - set(entry_names)):
+            logger.warning(
+                f"The ELN file has values for the entry {name}, but there is "
+                f"no such entry. The entries are: {', '.join(entry_names)}."
+            )
+
     def default_entry(self, entry_names: list[str]) -> str | None:
         """
         Choose the entry that viewers open first.
@@ -1277,8 +1317,9 @@ class MultiFormatReader(BaseReader):
         # Choose the config file, now that we know which parsers read the files.
         self.choose_config_file(parsed_files)
 
-        # 3. Static data not derived from input files.
-        template.update(self.setup_template())
+        # 3. Static data not derived from input files. They are added to the
+        # template after post_process, when all entry names are known.
+        setup_values = self.setup_template()
 
         # 4. Config file.
         if self.config_file is not None:
@@ -1289,8 +1330,16 @@ class MultiFormatReader(BaseReader):
 
         # 5. Post-processing.
         post_result = self.post_process()
+
+        # Some readers, e.g. igor, know their entry names only after
+        # post_process. So get the names now, and write each "/ENTRY/..." key
+        # for every entry.
+        entry_names = list(self.get_entry_names())
+        template.update(for_each_entry(setup_values, entry_names))
         if post_result:
-            template.update(post_result)
+            template.update(for_each_entry(post_result, entry_names))
+        # Tell the user about ELN sections for entries that do not exist.
+        self.check_eln_entry_names(entry_names)
 
         # 6. Fill template from config dict via @-token callbacks.
         if self.config_dict:
@@ -1298,7 +1347,7 @@ class MultiFormatReader(BaseReader):
             template.update(
                 fill_from_config(
                     self.config_dict,
-                    self.get_entry_names(),
+                    entry_names,
                     self.callbacks,
                     suppress_warning=suppress_warning,
                 )

@@ -579,7 +579,10 @@ def _walk_nexus_tree_for_template(
             _walk_nexus_tree_for_template(child, template, path, child_opt_parent)
 
         elif isinstance(child, NexusLink):
-            template["optional"][path] = {"link": child.target}
+            # The target of a link in the NXDL is a path of NeXus classes,
+            # e.g. "/NXentry/energy", not a path in the file. Such a link
+            # can never be written, so the path gets no value.
+            template["optional"][path] = None
 
 
 def generate_template_from_nxdl(

@@ -396,3 +396,14 @@ def test_is_valid_data_type_hdf_fixed_length_string(
 
         accepted_types = helpers.NEXUS_TO_PYTHON_DATA_TYPES[nxdl_type]
         assert helpers.is_valid_data_type_hdf(dataset, accepted_types) is is_valid
+
+
+def test_link_from_the_nxdl_is_empty_in_the_template(template):
+    """
+    A link that the application definition defines gets no value in the template.
+
+    Its target in the NXDL is a path of NeXus classes, not a path in the file,
+    so it can never be written as a link.
+    """
+    assert "/ENTRY[entry]/my_link" in template["optional"]
+    assert template["optional"]["/ENTRY[entry]/my_link"] is None
