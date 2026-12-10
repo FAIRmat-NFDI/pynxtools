@@ -41,7 +41,9 @@ def get_reader(reader_name) -> BaseReader:
     Built-in readers (the folders in ``readers/``) come first, so a plugin
     cannot replace them. Then come the readers that plugins register in the
     ``pynxtools.reader`` entry point group. Each reader is loaded only once;
-    later calls return the same class from the cache.
+    later calls return the same class from the cache. It also sets the
+    package name and version of the reader (``program_info``), e.g.
+    ``("pynxtools-xps", "0.6.0")``.
 
     Raises:
         ValueError: If no reader has this name. The message lists the
@@ -52,10 +54,19 @@ def get_reader(reader_name) -> BaseReader:
         spec = importlib.util.spec_from_file_location("reader.py", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)  # type: ignore[attr-defined]
-        return module.READER  # type: ignore[attr-defined]
+        reader_class = module.READER  # type: ignore[attr-defined]
+        reader_class.program_info = ("pynxtools", helpers.get_pynxtools_version())
+        return reader_class
     for entry_point in entry_points(group="pynxtools.reader"):
         if entry_point.name == reader_name:
-            return entry_point.load()
+            reader_class = entry_point.load()
+            # The installed package that registered this reader.
+            if entry_point.dist is not None:
+                reader_class.program_info = (
+                    entry_point.dist.metadata["Name"],
+                    entry_point.dist.version,
+                )
+            return reader_class
     raise ValueError(
         f"The reader, {reader_name}, was not found. Available readers: "
         f"{', '.join(get_names_of_all_readers())}."
