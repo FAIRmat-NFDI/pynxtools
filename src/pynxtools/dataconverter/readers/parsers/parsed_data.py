@@ -21,10 +21,14 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 import numpy as np
-import xarray as xr
+
+if TYPE_CHECKING:
+    # Only needed for the type hints. Loading xarray is slow, and readers
+    # that use xarray import it themselves.
+    import xarray as xr
 
 logger = logging.getLogger("pynxtools")
 
@@ -52,7 +56,7 @@ class HDF5Reference:
 
 #: What ``ParsedData.data`` may hold. ``np.memmap`` is an ``np.ndarray``
 #: subclass, so raw binary files can be mapped instead of loaded.
-DataValue: TypeAlias = np.ndarray | xr.DataArray | HDF5Reference
+DataValue: TypeAlias = "np.ndarray | xr.DataArray | HDF5Reference"
 
 
 @dataclass
@@ -126,7 +130,7 @@ class ParsedData:
             return value.isoformat()
         return value
 
-    def get_data(self, path: str) -> DataValue | None:
+    def get_data(self, path: str) -> "DataValue | None":
         """Return the data stored under ``path`` (``@data:<path>``), or ``None``."""
         return self.data.get(path)
 
