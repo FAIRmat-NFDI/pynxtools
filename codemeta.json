@@ -136,6 +136,7 @@
     }
   ],
   "identifier": "https://doi.org/10.5281/zenodo.15341365",
+  "referencePublication": "https://doi.org/10.21105/joss.10691",
   "codeRepository": "https://github.com/FAIRmat-NFDI/pynxtools",
   "datePublished": "2025-09-29",
   "dateModified": "2025-09-29",
