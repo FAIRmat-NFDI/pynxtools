@@ -153,12 +153,16 @@ def resolve_special_keys(
     optional_groups_to_remove: list[str],
     callbacks: ParseJsonCallbacks,
     suppress_warning: bool = False,
+    missing_keys: list[str] | None = None,
 ) -> None:
     """
     Resolves the special keys (denoted by "@") through the callbacks.
 
     Also takes care of the "!" notation, i.e., removes optional groups
     if a required sub-element cannot be filled.
+
+    A key that finds no value is added to ``missing_keys``, if it is given.
+    Its message is only logged if ``suppress_warning`` is False.
     """
 
     def try_convert(value: str) -> str | float | int | bool:
@@ -234,6 +238,8 @@ def resolve_special_keys(
 
     if prefixes and new_entry_dict[key] is None:
         del new_entry_dict[key]
+        if missing_keys is not None:
+            missing_keys.append(key)
         if not suppress_warning:
             logger.info(
                 f"Could not find value for key {key} with value {value}.\n"
@@ -298,9 +304,13 @@ def fill_from_config(
     entry_names: list[str],
     callbacks: ParseJsonCallbacks | None = None,
     suppress_warning: bool = False,
+    missing_keys: list[str] | None = None,
 ) -> dict:
     """
     Parses a config dictionary and returns the data as a dictionary.
+
+    Each config key that finds no value is added to ``missing_keys``, if it
+    is given, e.g. ``/ENTRY[entry_1]/title``.
     """
 
     def has_missing_main(key: str) -> bool:
@@ -354,6 +364,7 @@ def fill_from_config(
                         optional_groups_to_remove,
                         callbacks,
                         suppress_warning,
+                        missing_keys,
                     )
                 new_entry_dict.update(dim_data)
                 continue
@@ -365,6 +376,7 @@ def fill_from_config(
                 optional_groups_to_remove,
                 callbacks,
                 suppress_warning,
+                missing_keys,
             )
 
     return new_entry_dict
@@ -938,6 +950,52 @@ class MultiFormatReader(BaseReader):
                 f"no such entry. The entries are: {', '.join(entry_names)}."
             )
 
+    def verbose_messages(self) -> bool:
+        """
+        Check if the user asked for all messages, with the ``verbose`` option.
+
+        The old ``suppress_warning`` option has no effect any more. It only
+        gives a DeprecationWarning, because ``verbose`` is off by default.
+        """
+        if "suppress_warning" in self.kwargs:
+            warnings.warn(
+                "The suppress_warning option is deprecated and has no effect. "
+                "Messages about config keys without a value are now summed up "
+                "in one line. Use the verbose option to list them.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+        return bool(self.kwargs.get("verbose", False))
+
+    def report_messages(
+        self, entry_names: list[str], missing_keys: list[str], verbose: bool
+    ) -> None:
+        """
+        Report what the config file did not use, after the template is filled.
+
+        Without ``verbose``: one line that counts the config keys that found
+        no value, e.g. "12 config keys found no value. Use --verbose to list
+        them." With ``verbose``: these keys were already listed one by one,
+        and one line per NeXus entry lists the metadata that the file parsers
+        read but no config key used.
+        """
+        if not verbose:
+            if missing_keys:
+                count = len(missing_keys)
+                keys = "config key" if count == 1 else "config keys"
+                logger.info(
+                    f"{count} {keys} found no value. Use --verbose to list them."
+                )
+            return
+        for name in entry_names:
+            parsed_entry = self.parsed.get(name)
+            if parsed_entry is None or not parsed_entry.unused_metadata:
+                continue
+            logger.info(
+                f"Metadata that no config key used, for the NeXus entry {name}: "
+                f"{', '.join(sorted(parsed_entry.unused_metadata))}."
+            )
+
     def default_entry(self, entry_names: list[str]) -> str | None:
         """
         Choose the entry that viewers open first.
@@ -1341,17 +1399,23 @@ class MultiFormatReader(BaseReader):
         # Tell the user about ELN sections for entries that do not exist.
         self.check_eln_entry_names(entry_names)
 
-        # 6. Fill template from config dict via @-token callbacks.
+        # 6. Fill the template from the config file. Values such as
+        # "@attrs:title" are looked up in the data that was read.
+        # With verbose, each config key without a value gets its own message.
+        # Without it, they are counted and reported in one line at the end.
+        verbose = self.verbose_messages()
+        missing_keys: list[str] = []
         if self.config_dict:
-            suppress_warning = kwargs.pop("suppress_warning", False)
             template.update(
                 fill_from_config(
                     self.config_dict,
                     entry_names,
                     self.callbacks,
-                    suppress_warning=suppress_warning,
+                    suppress_warning=not verbose,
+                    missing_keys=missing_keys,
                 )
             )
+        self.report_messages(entry_names, missing_keys, verbose)
 
         # 7. Last steps on the filled template.
         self.finalize(template)
