@@ -790,9 +790,9 @@ class MultiFormatReader(BaseReader):
         """
         parsed_entry = self.current_parsed_entry()
         value = parsed_entry.get_data(path) if parsed_entry is not None else None
-        # A value can only be an xarray.DataArray if xarray is already
-        # loaded: by a parser, or by the reader itself if it makes such
-        # values. So xarray is looked up here instead of imported.
+        # A value can only be an xarray.DataArray if the code that made it
+        # has already loaded xarray, for example a parser or the reader
+        # itself. So xarray is looked up here instead of imported.
         # Example: xr.DataArray([1, 2]) becomes np.array([1, 2]).
         xarray = sys.modules.get("xarray")
         if xarray is not None and isinstance(value, xarray.DataArray):
