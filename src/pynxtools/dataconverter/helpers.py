@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sys
 from collections.abc import Mapping, MutableMapping, Sequence
 from datetime import UTC, datetime
 from enum import Enum, auto
@@ -952,6 +953,49 @@ def convert_int_to_float(value):
         return float(value)
     else:
         return value
+
+
+def convert_quantities(data: MutableMapping[str, Any]) -> None:
+    """
+    Write each value that has a unit (a pint quantity) as a number and a unit.
+
+    If ``<key>/@units`` already has a unit (e.g. from the config file), the
+    value is converted to this unit. Otherwise, the value keeps its own unit.
+    If the conversion fails, a warning is logged and the value keeps its own
+    unit, so the written data is still correct.
+
+    Example: ``{"voltage": Quantity(30000, "V"), "voltage/@units": "kV"}``
+    becomes ``{"voltage": 30.0, "voltage/@units": "kV"}``.
+    """
+    # A value can only be a pint quantity if the code that made it has
+    # already loaded pint. So pint is looked up here instead of imported.
+    pint = sys.modules.get("pint")
+    if pint is None:
+        return
+    # Find the quantities first, because the loop below changes the data.
+    quantity_keys = [key for key in data.keys() if isinstance(data[key], pint.Quantity)]
+    for key in quantity_keys:
+        value = data[key]
+        # pint calls a quantity without a unit "dimensionless". Its own
+        # "unitless" check would also be True for units like percent.
+        if str(value.units) in ("", "dimensionless"):
+            # A quantity without a unit is written like a plain number, so a
+            # unit from the config stays.
+            data[key] = value.magnitude
+            continue
+        units_key = f"{key}/@units"
+        target_unit = data.get(units_key)
+        if target_unit is not None:
+            try:
+                value = value.to(target_unit)
+            except (pint.errors.PintError, AttributeError, TypeError, ValueError):
+                logger.warning(
+                    f"The value of {key} ({value}) cannot be converted to "
+                    f"{target_unit}, so it keeps its own unit."
+                )
+                target_unit = None
+        data[key] = value.magnitude
+        data[units_key] = target_unit if target_unit is not None else str(value.units)
 
 
 def is_valid_data_field(value: Any, nxdl_type: str, path: str) -> Any:
