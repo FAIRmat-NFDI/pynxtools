@@ -11,6 +11,7 @@ import datetime
 import logging
 import os
 import re
+import sys
 import warnings
 from collections.abc import Callable
 from importlib.resources import as_file
@@ -18,7 +19,6 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, ClassVar, Union
 
-import xarray as xr
 import yaml
 
 from pynxtools.dataconverter.helpers import get_pynxtools_version
@@ -790,8 +790,13 @@ class MultiFormatReader(BaseReader):
         """
         parsed_entry = self.current_parsed_entry()
         value = parsed_entry.get_data(path) if parsed_entry is not None else None
+        # A value can only be an xarray.DataArray if a parser has already
+        # loaded xarray, so xarray is looked up here instead of imported.
         # Example: xr.DataArray([1, 2]) becomes np.array([1, 2]).
-        return value.values if isinstance(value, xr.DataArray) else value
+        xarray = sys.modules.get("xarray")
+        if xarray is not None and isinstance(value, xarray.DataArray):
+            return value.values
+        return value
 
     def get_eln_data(self, key: str, path: str) -> Any:
         """
