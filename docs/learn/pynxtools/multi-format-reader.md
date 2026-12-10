@@ -380,7 +380,7 @@ entry/conversion                   (NXprocess)
 
 - `program` and `version` name the plugin. pynxtools takes them from the installed plugin package when it loads the reader.
 - `parameters` holds the pynxtools version and the name of the config file.
-- There is one `input_file_...` for each input file. If a file parser read the file, `description` says which parser it was and which file version it found.
+- There is one `input_file_...` group (`NXnote`) for each input file. It only holds information about the file, not the file itself: `file_name` gives its name, and if a file parser read the file, `description` says which parser it was and which file version it found.
 
 `finalize` adds the group only to entries that contain values. If the config file already gives the `program` of the group, nothing is added. To give the group another name, or to switch it off, set `provenance_group_name` in your reader:
 
