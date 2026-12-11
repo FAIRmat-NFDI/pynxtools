@@ -1,0 +1,225 @@
+# SPDX-FileCopyrightText: The pynxtools Authors
+#
+# This file is part of pynxtools.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for formulas in the config file of the MultiFormatReader.
+
+A formula calculates a value from other values, e.g.
+``"@formula:${@attrs:laser/power} / ${@attrs:laser/rep_rate}"``.
+"""
+
+import logging
+
+import numpy as np
+import pytest
+
+from pynxtools.dataconverter.readers.multi.reader import (
+    MultiFormatReader,
+    ParseJsonCallbacks,
+    fill_from_config,
+)
+from pynxtools.dataconverter.readers.multi.reader import logger as pynx_logger
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+from pynxtools.units import ureg
+
+# The values a file parser could have read, for two entries.
+METADATA = {
+    "entry_1": {"power": 2, "rate": 1000, "text": "3", "voltage": 30000},
+    "entry_2": {"power": 6, "rate": 2000},
+}
+
+
+@pytest.fixture
+def pynx_caplog(caplog):
+    """
+    Let caplog see the messages of pynxtools.
+
+    pytest's caplog normally misses them, because the pynxtools logger
+    keeps its messages to itself. So we connect caplog to it directly.
+    """
+    pynx_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.INFO, logger="pynxtools")
+    try:
+        yield caplog
+    finally:
+        pynx_logger.removeHandler(caplog.handler)
+
+
+def fill(config, entry_names=("entry_1",), missing_keys=None):
+    """Fill the config, using the values in METADATA for @attrs."""
+    callbacks = ParseJsonCallbacks(
+        attrs_callback=lambda key, path: METADATA[callbacks.entry_name].get(path)
+    )
+    return fill_from_config(
+        config,
+        list(entry_names),
+        callbacks=callbacks,
+        suppress_warning=True,
+        missing_keys=missing_keys,
+    )
+
+
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        pytest.param("${@attrs:power} / ${@attrs:rate}", 0.002, id="lookups"),
+        pytest.param("${@attrs:text} * 2", 6, id="number-as-text"),
+        pytest.param(
+            "${/ENTRY/power} * 10", 20, id="nexus-path-filled-after-the-formula"
+        ),
+        pytest.param("${/ENTRY[entry]/power} + 1", 3, id="nexus-path-with-entry-name"),
+        pytest.param("2 * 3", 6, id="no-values-needed"),
+    ],
+)
+def test_formula_in_the_config(formula, expected):
+    """
+    A formula can use lookups and NeXus paths from the same config.
+
+    Formulas are calculated after all other keys. So a formula can use a
+    NeXus path even if that path comes after the formula in the config.
+    """
+    config = {"/ENTRY/result": f"@formula:{formula}", "/ENTRY/power": "@attrs:power"}
+
+    result = fill(config)["/ENTRY[entry_1]/result"]
+
+    assert result == pytest.approx(expected)
+
+
+def test_convert_units_gives_a_value_with_a_unit():
+    """
+    convert_units gives a value with the new unit.
+
+    Example: 30000 V becomes 30 kV. The unit is written to "@units" later,
+    like for any value with a unit.
+    """
+    config = {"/ENTRY/voltage": "@formula:convert_units(${@attrs:voltage}, 'V', 'kV')"}
+
+    result = fill(config)["/ENTRY[entry_1]/voltage"]
+
+    assert result.magnitude == pytest.approx(30)
+    assert result.units == ureg.kilovolt
+
+
+def test_each_entry_uses_its_own_values():
+    """Each entry calculates the formula with its own values."""
+    config = {
+        "/ENTRY/pulse_energy": "@formula:${@attrs:power} / ${/ENTRY/rate}",
+        "/ENTRY/rate": "@attrs:rate",
+    }
+
+    result = fill(config, entry_names=("entry_1", "entry_2"))
+
+    assert result["/ENTRY[entry_1]/pulse_energy"] == pytest.approx(0.002)
+    assert result["/ENTRY[entry_2]/pulse_energy"] == pytest.approx(0.003)
+
+
+def test_formula_can_use_an_earlier_formula():
+    """
+    A formula can use the result of a formula that comes before it in the
+    config, but not of one that comes after it.
+
+    Formulas are calculated in the order of the config file.
+    """
+    config = {
+        "/ENTRY/double": "@formula:${@attrs:power} * 2",
+        "/ENTRY/after_double": "@formula:${/ENTRY/double} + 1",
+        "/ENTRY/before_triple": "@formula:${/ENTRY/triple} + 1",
+        "/ENTRY/triple": "@formula:${@attrs:power} * 3",
+    }
+
+    result = fill(config)
+
+    assert result["/ENTRY[entry_1]/after_double"] == 5
+    assert "/ENTRY[entry_1]/before_triple" not in result
+
+
+def test_formula_with_star_in_the_key():
+    """
+    A key with "*" gets one formula for each name that fits.
+
+    Only the "*" inside ${...} is replaced. The "*" between values still
+    means "times".
+    """
+    reader = MultiFormatReader()
+    reader.parsed = {
+        "entry_1": ParsedData(
+            data={
+                "energy.values": np.array([1.0, 2.0]),
+                "angle.values": np.array([3.0]),
+            }
+        )
+    }
+    config = {"/ENTRY/DATA[data]/AXISNAME[*]": "@formula:${@data:*.values} * 1000"}
+
+    result = fill_from_config(config, ["entry_1"], callbacks=reader.callbacks)
+
+    energy = result["/ENTRY[entry_1]/DATA[data]/AXISNAME[energy]"]
+    angle = result["/ENTRY[entry_1]/DATA[data]/AXISNAME[angle]"]
+    assert energy.tolist() == [1000.0, 2000.0]
+    assert angle.tolist() == [3000.0]
+
+
+def test_missing_value_is_like_a_missing_lookup(pynx_caplog):
+    """
+    A formula with a missing value gives no value, like a lookup.
+
+    The key is added to the list of missing keys, and there is no warning.
+    """
+    missing_keys: list[str] = []
+    config = {"/ENTRY/result": "@formula:${@attrs:unknown} * 2"}
+
+    result = fill(config, missing_keys=missing_keys)
+
+    assert "/ENTRY[entry_1]/result" not in result
+    assert missing_keys == ["/ENTRY[entry_1]/result"]
+    assert not [r for r in pynx_caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_fallback_after_a_formula():
+    """In a list, the next option is used if the formula gives no value."""
+    config = {"/ENTRY/result": "['@formula:${@attrs:unknown} * 2', 'none']"}
+
+    assert fill(config)["/ENTRY[entry_1]/result"] == "none"
+
+
+def test_required_formula_removes_its_group():
+    """
+    A "!" formula without a value removes its whole group.
+
+    The formula is calculated last. So "power" is already filled when the
+    formula finds no value, and it must be removed again.
+    """
+    config = {
+        "/ENTRY/laser/pulse_energy": "!@formula:${@attrs:unknown} / 2",
+        "/ENTRY/laser/power": "@attrs:power",
+        "/ENTRY/title": "@attrs:text",
+    }
+
+    result = fill(config)
+
+    assert result == {"/ENTRY[entry_1]/title": "3"}
+
+
+@pytest.mark.parametrize(
+    "formula, message",
+    [
+        pytest.param("${@attrs:power} +", "is not valid", id="broken-formula"),
+        pytest.param("__import__('os')", "Unknown function", id="not-allowed"),
+        pytest.param("${@link:/entry/x} * 2", "@link cannot be used", id="link"),
+    ],
+)
+def test_formula_that_fails_gives_a_warning(pynx_caplog, formula, message):
+    """A formula that is wrong gives a warning and no value."""
+    config = {"/ENTRY/result": f"@formula:{formula}"}
+
+    result = fill(config)
+
+    assert "/ENTRY[entry_1]/result" not in result
+    warnings = [
+        r.getMessage() for r in pynx_caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "The formula for /ENTRY[entry_1]/result" in warnings[0]
+    assert message in warnings[0]
