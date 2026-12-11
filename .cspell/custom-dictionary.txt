@@ -61,6 +61,7 @@ Markus
 Metainfo
 Monopd
 Mozumder
+Mult
 Márquez
 Mülheim
 NFDI
@@ -216,6 +217,7 @@ levelname
 levelno
 libversion
 lineterm
+linspace
 listified
 listify
 loadgroup
