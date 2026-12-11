@@ -1,0 +1,165 @@
+# SPDX-FileCopyrightText: The pynxtools Authors
+#
+# This file is part of pynxtools.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for how the validation converts values to the NeXus type.
+
+Example: a file stores the number 1e9 as the text "1E+9". The field has
+the type NX_FLOAT, so the validation writes the number 1e9.
+"""
+
+import logging
+
+import numpy as np
+import pytest
+
+from pynxtools.dataconverter.helpers import convert_to_nxdl_type, is_valid_data_field
+from pynxtools.dataconverter.helpers import logger as pynx_logger
+
+
+@pytest.fixture
+def pynx_caplog(caplog):
+    """
+    Let caplog see the messages of pynxtools.
+
+    pytest's caplog normally misses them, because the pynxtools logger
+    keeps its messages to itself. So we connect caplog to it directly.
+    """
+    pynx_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.INFO, logger="pynxtools")
+    try:
+        yield caplog
+    finally:
+        pynx_logger.removeHandler(caplog.handler)
+
+
+#: Marks a value that must stay exactly as it is.
+UNCHANGED = object()
+
+
+@pytest.mark.parametrize(
+    "value, nxdl_type, expected",
+    [
+        # Text becomes a number.
+        pytest.param("1E+9", "NX_FLOAT", 1e9, id="text-to-float"),
+        pytest.param("3", "NX_FLOAT", 3.0, id="whole-number-text-to-float"),
+        pytest.param(" -2.5 ", "NX_FLOAT", -2.5, id="spaces-around-the-text"),
+        pytest.param(".5", "NX_FLOAT", 0.5, id="no-digit-before-the-point"),
+        pytest.param("1.", "NX_FLOAT", 1.0, id="no-digit-after-the-point"),
+        pytest.param("3", "NX_INT", 3, id="text-to-int"),
+        pytest.param("-12", "NX_INT", -12, id="negative-text-to-int"),
+        pytest.param("+3", "NX_INT", 3, id="plus-sign"),
+        pytest.param(
+            "11111111111111111111", "NX_INT", 11111111111111111111, id="large-int"
+        ),
+        pytest.param("7", "NX_POSINT", 7, id="text-to-posint"),
+        pytest.param("3", "NX_NUMBER", 3, id="whole-number-text-to-number"),
+        pytest.param("2.5", "NX_NUMBER", 2.5, id="text-to-number"),
+        pytest.param(np.str_("4"), "NX_INT", 4, id="numpy-text"),
+        pytest.param("nan", "NX_FLOAT", np.nan, id="nan"),
+        pytest.param("NaN", "NX_NUMBER", np.nan, id="nan-in-capitals"),
+        pytest.param("-inf", "NX_FLOAT", -np.inf, id="minus-inf"),
+        pytest.param("Infinity", "NX_FLOAT", np.inf, id="infinity"),
+        # Text stays text, because it is not a number of the right type.
+        pytest.param("abc", "NX_FLOAT", UNCHANGED, id="text-that-is-not-a-number"),
+        pytest.param("2.5", "NX_INT", UNCHANGED, id="no-whole-number-for-int"),
+        pytest.param("1.0", "NX_INT", UNCHANGED, id="text-with-a-point-for-int"),
+        pytest.param("1e5", "NX_INT", UNCHANGED, id="text-with-an-exponent-for-int"),
+        pytest.param("nan", "NX_INT", UNCHANGED, id="nan-for-int"),
+        pytest.param("1 2", "NX_INT", UNCHANGED, id="two-numbers-in-one-text"),
+        pytest.param("1,5", "NX_FLOAT", UNCHANGED, id="comma-instead-of-point"),
+        pytest.param("0x10", "NX_INT", UNCHANGED, id="hexadecimal"),
+        pytest.param("1_000", "NX_INT", UNCHANGED, id="number-with-underscore"),
+        pytest.param("\u0663", "NX_INT", UNCHANGED, id="digit-of-another-script"),
+        pytest.param("1" * 5000, "NX_INT", UNCHANGED, id="too-many-digits-for-int"),
+        pytest.param("1e400", "NX_FLOAT", UNCHANGED, id="too-large-for-float"),
+        pytest.param("-1e400", "NX_NUMBER", UNCHANGED, id="too-small-for-float"),
+        pytest.param("", "NX_FLOAT", UNCHANGED, id="empty-text"),
+        pytest.param(" ", "NX_FLOAT", UNCHANGED, id="only-spaces"),
+        # Lists and arrays: every text in them becomes a number.
+        pytest.param(["1", "2", "3"], "NX_INT", [1, 2, 3], id="list-of-texts"),
+        pytest.param(["0", 1, 2], "NX_INT", [0, 1, 2], id="list-of-texts-and-ints"),
+        pytest.param(("1", "2"), "NX_INT", [1, 2], id="tuple-of-texts"),
+        pytest.param(
+            np.array(["2.0", "3.5"]), "NX_FLOAT", [2.0, 3.5], id="array-of-texts"
+        ),
+        pytest.param(
+            [["1", "2"], ["3", "4"]], "NX_INT", [[1, 2], [3, 4]], id="table-of-texts"
+        ),
+        # Lists and arrays stay as they are if one item cannot be converted.
+        pytest.param(["1", "x"], "NX_INT", UNCHANGED, id="list-with-one-bad-text"),
+        pytest.param(["1", True], "NX_INT", UNCHANGED, id="list-with-a-bool"),
+        pytest.param(["1", None], "NX_INT", UNCHANGED, id="list-with-none"),
+        pytest.param([], "NX_INT", UNCHANGED, id="empty-list"),
+        pytest.param(
+            [["1"], ["2", "3"]], "NX_INT", UNCHANGED, id="rows-of-different-length"
+        ),
+        pytest.param(
+            [str(10**30)], "NX_INT", UNCHANGED, id="number-too-large-for-an-array"
+        ),
+        pytest.param(
+            ["11111111111111111111"],
+            "NX_INT",
+            UNCHANGED,
+            id="number-too-large-for-int64",
+        ),
+        # A number becomes text.
+        pytest.param(3000, "NX_CHAR", "3000", id="int-to-text"),
+        pytest.param(2.5, "NX_CHAR", "2.5", id="float-to-text"),
+        pytest.param(np.int64(7), "NX_CHAR", "7", id="numpy-int-to-text"),
+        pytest.param(np.float32(0.5), "NX_CHAR", "0.5", id="numpy-float-to-text"),
+        pytest.param(True, "NX_CHAR", UNCHANGED, id="bool-to-text"),
+        pytest.param(np.bool_(True), "NX_CHAR", UNCHANGED, id="numpy-bool-to-text"),
+        pytest.param([1, 2], "NX_CHAR", UNCHANGED, id="list-to-text"),
+        # Other values and other NeXus types are never converted.
+        pytest.param(b"3", "NX_INT", UNCHANGED, id="bytes"),
+        pytest.param(None, "NX_INT", UNCHANGED, id="none"),
+        pytest.param({"a": "1"}, "NX_INT", UNCHANGED, id="dict"),
+        pytest.param("3", "NX_BOOLEAN", UNCHANGED, id="other-nexus-type"),
+        pytest.param("2026-12-10", "NX_DATE_TIME", UNCHANGED, id="date"),
+    ],
+)
+def test_convert_to_nxdl_type(value, nxdl_type, expected):
+    """
+    A value becomes the NeXus type of its field if nothing is lost.
+
+    Otherwise it stays exactly as it is, so that the validation can warn.
+    Example: "2.5" is not a whole number, so it does not become an NX_INT.
+    """
+    result = convert_to_nxdl_type(value, nxdl_type)
+
+    if expected is UNCHANGED:
+        assert result is value
+        return
+    if isinstance(result, np.ndarray):
+        result = result.tolist()
+    # assert_equal also treats nan as equal to nan.
+    np.testing.assert_equal(result, expected)
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    "value, nxdl_type, expected, warns",
+    [
+        pytest.param("1E+9", "NX_FLOAT", 1e9, False, id="converted-without-warning"),
+        pytest.param("abc", "NX_FLOAT", "abc", True, id="not-converted-with-warning"),
+        pytest.param("-5", "NX_POSINT", -5, True, id="negative-text-for-posint"),
+    ],
+)
+def test_validation_writes_the_converted_value(
+    pynx_caplog, value, nxdl_type, expected, warns
+):
+    """
+    The validation returns the converted value, which is then written.
+
+    A warning comes only if the value cannot be converted, or if it is
+    still wrong after converting. Example: "-5" becomes -5, but NX_POSINT
+    needs a positive number.
+    """
+    result = is_valid_data_field(value, nxdl_type, "/ENTRY[entry]/value")
+
+    assert result == expected
+    warnings = [r for r in pynx_caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == (1 if warns else 0)
