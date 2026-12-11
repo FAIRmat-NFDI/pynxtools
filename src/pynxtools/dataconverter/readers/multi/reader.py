@@ -21,6 +21,7 @@ from typing import Any, ClassVar, Union
 
 import yaml
 
+from pynxtools.dataconverter.formula import REFERENCE, FormulaError, evaluate_formula
 from pynxtools.dataconverter.helpers import get_pynxtools_version
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser, did_you_mean
@@ -61,7 +62,15 @@ def fill_wildcard_data_indices(config_file_dict, key, value, dims):
     dim_dict = {}
     for dim in dims:
         new_key = key.replace("*", dim)
-        if isinstance(value, str):
+        if isinstance(value, str) and "@formula:" in value:
+            # In a formula, "*" also means "times". So only replace it
+            # inside ${...}: "${@data:*.values} * 2" becomes
+            # "${@data:energy.values} * 2".
+            new_val = REFERENCE.sub(
+                lambda match: match[0].replace("*", dim),
+                value,
+            )
+        elif isinstance(value, str):
             new_val = value.replace("*", dim)
         elif isinstance(value, list):
             new_val = [val.replace("*", dim) for val in value]
@@ -86,6 +95,7 @@ class ParseJsonCallbacks:
         "@link": used for linking (meta)data
         "@data": measurement data
         "@eln": ELN data not provided within the experiment file
+        "@formula": a value calculated from other values
 
     Args:
         attrs_callback (Callable[[str], Any]):
@@ -105,6 +115,8 @@ class ParseJsonCallbacks:
     special_key_map: dict[str, Callable[[str, str], Any]]
     entry_name: str
     dims: Callable[[str, str], list[str]]
+    #: The values that are filled so far. Formulas can use them.
+    filled: dict[str, Any]
 
     def __init__(
         self,
@@ -120,16 +132,64 @@ class ParseJsonCallbacks:
             "@link": link_callback if link_callback is not None else self.link_callback,
             "@data": data_callback if data_callback is not None else self.identity,
             "@eln": eln_callback if eln_callback is not None else self.identity,
+            "@formula": self.formula_callback,
         }
 
         self.dims = dims if dims is not None else lambda *_, **__: []
         self.entry_name = entry_name
+        self.filled = {}
 
     def link_callback(self, key: str, value: str) -> dict[str, Any]:
         """
         Modify links to dictionaries with the correct entry name.
         """
         return {"link": value.replace("/entry/", f"/{self.entry_name}/")}
+
+    def formula_callback(self, key: str, value: str) -> Any:
+        """
+        Calculate the value of ``@formula:<formula>``.
+
+        Each ``${...}`` in the formula is either a lookup, e.g.
+        ``${@attrs:laser/power}``, or a NeXus path that is already filled,
+        e.g. ``${/ENTRY/INSTRUMENT[instrument]/energy}``. If one of them has
+        no value, the formula has no value either. A formula that is not
+        allowed or fails gives a warning and no value.
+        """
+        try:
+            return evaluate_formula(
+                value, lambda reference: self.resolve(key, reference)
+            )
+        except FormulaError as exc:
+            logger.warning(f"The formula for {key} ({value}) gives no value. {exc}")
+            return None
+
+    def resolve(self, key: str, reference: str) -> Any:
+        """
+        Return the value of one ``${...}`` in a formula, or None.
+
+        Example: while ``entry_1`` is filled, ``${/ENTRY/title}`` gives the
+        value of ``/ENTRY[entry_1]/title``.
+        """
+        if reference.startswith("@"):
+            prefix, _, path = reference.partition(":")
+            if prefix not in ("@attrs", "@data", "@eln"):
+                raise FormulaError(
+                    f"{prefix} cannot be used in a formula. "
+                    "Use @attrs, @data, @eln or a NeXus path."
+                )
+            value = self.apply_special_key(prefix, key, path)
+        else:
+            name = f"/ENTRY[{self.entry_name}]/"
+            path = reference.replace("/ENTRY/", name, 1)
+            path = path.replace("/ENTRY[entry]/", name, 1)
+            value = self.filled.get(path)
+        # Numbers in files are often text, e.g. "3.5". Use them as numbers.
+        if isinstance(value, str) and not is_boolean(value):
+            if is_integer(value):
+                return int(value)
+            if is_number(value):
+                return float(value)
+        return value
 
     def identity(self, _: str, value: str) -> str:
         """
@@ -323,23 +383,29 @@ def fill_from_config(
                 return True
         return False
 
-    def dict_sort_key(keyval: tuple[str, Any]) -> bool:
+    def dict_sort_key(keyval: tuple[str, Any]) -> int:
         """
         The function to sort the dict by.
-        This just sets False for keys starting with "!" to put them at the beginning.
-        Besides, pythons sorted is stable, so this will keep the order of the keys
-        which have the same sort key.
+
+        Keys with "!" come first, then all others, and formulas last, so
+        that formulas can use the values of the other keys. Python's sorted
+        keeps the order of keys with the same sort key.
         """
-        if isinstance(keyval[1], str):
-            return not keyval[1].startswith("!")
-        return True
+        value = keyval[1]
+        if not isinstance(value, str):
+            return 1
+        if "@formula:" in value:
+            return 2
+        return 0 if value.startswith("!") else 1
 
     if callbacks is None:
         # Use default callbacks if none are explicitly provided
         callbacks = ParseJsonCallbacks()
 
     optional_groups_to_remove: list[str] = []
-    new_entry_dict = {}
+    new_entry_dict: dict[str, Any] = {}
+    # Formulas can use the values that are filled so far.
+    callbacks.filled = new_entry_dict
     # Process '!...' keys first. The order is the same for every entry,
     # so sort only once.
     sorted_keys = dict(sorted(config_dict.items(), key=dict_sort_key))
@@ -379,6 +445,11 @@ def fill_from_config(
                 missing_keys,
             )
 
+    # A formula with "!" in front, e.g. "!@formula:${@attrs:power} / 2",
+    # removes its group if it gives no value. Formulas are calculated last,
+    # so other keys of that group may already be filled. Remove them here.
+    for key in [key for key in new_entry_dict if has_missing_main(key)]:
+        del new_entry_dict[key]
     return new_entry_dict
 
 
@@ -893,6 +964,17 @@ class MultiFormatReader(BaseReader):
                 options = None
             if isinstance(options, list):
                 values = options
+        # In a formula, look for "*" in the values inside ${...}, e.g.
+        # "@data:*.values" in "@formula:${@data:*.values} * 2".
+        values = [
+            reference
+            for value in values
+            for reference in (
+                REFERENCE.findall(value)
+                if isinstance(value, str) and "@formula:" in value
+                else [value]
+            )
+        ]
         for value in values:
             if not isinstance(value, str) or "*" not in value:
                 continue
