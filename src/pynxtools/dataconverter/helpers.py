@@ -928,6 +928,91 @@ def convert_str_to_bool_safe(value: str) -> bool | None:
     raise ValueError(f"Could not interpret string '{value}' as boolean.")
 
 
+#: Text that is a whole number, e.g. "3" or "-12".
+#: re.ASCII: only the digits 0 to 9 count, not digits of other scripts.
+WHOLE_NUMBER = re.compile(r"[+-]?\d+", re.ASCII)
+
+#: Text that is any number, e.g. "2.5", "1E+9", "nan" or "-inf".
+NUMBER = re.compile(
+    r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|[+-]?(nan|inf|infinity)",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def text_to_number(text: str, nxdl_type: str) -> int | float | None:
+    """
+    Read a number from a text, for the NeXus type ``nxdl_type``.
+
+    Returns None if the text is not a number of that type.
+    Examples: "3" gives 3 for NX_INT and 3.0 for NX_FLOAT. "2.5" gives 2.5
+    for NX_FLOAT, but None for NX_INT, because 2.5 is not a whole number.
+    """
+    text = text.strip()
+    if nxdl_type != "NX_FLOAT" and WHOLE_NUMBER.fullmatch(text):
+        try:
+            return int(text)
+        except ValueError:
+            # Python refuses texts with more than 4300 digits.
+            return None
+    if nxdl_type in ("NX_FLOAT", "NX_NUMBER") and NUMBER.fullmatch(text):
+        number = float(text)
+        # "1e400" is too large for a float and would become inf.
+        if np.isinf(number) and "inf" not in text.lower():
+            return None
+        return number
+    return None
+
+
+def convert_to_nxdl_type(value: Any, nxdl_type: str) -> Any:
+    """
+    Convert a value to the NeXus type of its field, if nothing is lost.
+
+    - Text becomes a number for NX_FLOAT, NX_NUMBER, NX_INT and NX_POSINT,
+      e.g. "1E+9" becomes 1e9. This also works for lists and arrays.
+    - A number becomes text for NX_CHAR, e.g. 3000 becomes "3000".
+
+    A value that cannot be converted is returned as it is, so that the
+    validation can warn about it. Example: "abc" for NX_FLOAT.
+    """
+    if nxdl_type == "NX_CHAR":
+        is_number = isinstance(value, int | float | np.integer | np.floating)
+        if is_number and not isinstance(value, bool):
+            return str(value)
+        return value
+    if nxdl_type not in ("NX_FLOAT", "NX_NUMBER", "NX_INT", "NX_POSINT"):
+        return value
+    if isinstance(value, str):
+        number = text_to_number(value, nxdl_type)
+        return value if number is None else number
+    if not isinstance(value, list | tuple | np.ndarray):
+        return value
+    # A list or array: convert each text in it. Numbers stay as they are.
+    try:
+        array = np.asarray(value)
+    except ValueError:
+        # Rows of different lengths, e.g. [["1"], ["2", "3"]].
+        return value
+    if array.dtype.kind not in "UO":
+        return value
+    numbers = []
+    for item in array.flat:
+        if isinstance(item, str):
+            item = text_to_number(item, nxdl_type)
+        if not isinstance(item, int | float | np.integer | np.floating) or (
+            isinstance(item, bool | np.bool_)
+        ):
+            return value
+        numbers.append(item)
+    result = np.array(numbers)
+    if nxdl_type == "NX_FLOAT":
+        result = result.astype(float)
+    # Very large whole numbers do not fit into a normal numpy number.
+    # numpy then makes an unsigned or a Python object array: keep the value.
+    if result.dtype.kind not in "if":
+        return value
+    return result.reshape(array.shape)
+
+
 def convert_int_to_float(value):
     """
     Converts int-like values to float, including values in arrays, and lists
@@ -974,9 +1059,12 @@ def is_valid_data_field(value: Any, nxdl_type: str, path: str) -> Any:
                 value = convert_int_to_float(value)
 
             if not is_valid_data_type(value, accepted_types):
-                collector.collect_and_log(
-                    path, ValidationProblem.InvalidType, accepted_types, nxdl_type
-                )
+                # Example: the text "1E+9" for NX_FLOAT becomes 1e9.
+                value = convert_to_nxdl_type(value, nxdl_type)
+                if not is_valid_data_type(value, accepted_types):
+                    collector.collect_and_log(
+                        path, ValidationProblem.InvalidType, accepted_types, nxdl_type
+                    )
 
         # Type-specific validation
         if nxdl_type == "NX_POSINT" and not is_positive_int(value):
