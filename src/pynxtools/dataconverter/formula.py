@@ -212,8 +212,8 @@ def as_number(value: Any) -> Any:
     """
     Check a value before ``+ - * / **`` use it.
 
-    Text is refused: "abc" * 3 would give "abcabcabc", and "a" * 10**12
-    would fill the memory. A list becomes a numpy array, so that [1, 2] * 2
+    Text is refused: "a" * 10**12 would make a text with 10**12 letters
+    and fill the memory. A list becomes a numpy array, so that [1, 2] * 2
     gives [2, 4] and not [1, 2, 1, 2].
     """
     if isinstance(value, str | bytes | dict):
