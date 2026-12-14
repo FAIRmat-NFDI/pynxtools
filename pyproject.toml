@@ -37,7 +37,7 @@ maintainers = [
 ]
 description = "Extend NeXus for experiments and characterization in Materials Science and Materials Engineering and serve as a NOMAD parser implementation for NeXus."
 readme = "README.md"
-license = "Apache-2.0 AND LGPL-3.0-or-later AND MIT"
+license = "Apache-2.0 AND BSD-3-Clause AND LGPL-3.0-or-later AND MIT"
 license-files = ["LICENSES/*.txt"]
 requires-python = ">=3.11"
 classifiers = [
