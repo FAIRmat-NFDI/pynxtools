@@ -8,8 +8,8 @@
 
 Example: ``"@formula:${@attrs:laser/power} / ${@attrs:laser/rep_rate}"``.
 
-Config files can come from users, so a formula must not be able to run
-other code. That is why Python's ``eval`` is never used. Instead:
+To prevent arbitrary code execution, formulas are evaluated using a
+restricted set of expressions rather than Python's ``eval``:
 
 1. Python's ``ast`` module splits the formula into its parts, e.g. "a",
    "*" and "2" for "a * 2".
@@ -20,38 +20,144 @@ other code. That is why Python's ``eval`` is never used. Instead:
 
 import ast
 import datetime
+import inspect
 import logging
 import operator
 import re
-import sys
 from collections.abc import Callable
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
+import pint
+
+from pynxtools.units import to_ureg_quantity, ureg
 
 logger = logging.getLogger("pynxtools")
 
 #: A value or NeXus path in a formula, e.g. ``${@attrs:laser/power}``.
-REFERENCE = re.compile(r"\$\{([^{}]*)\}")
+FORMULA_REFERENCE = re.compile(r"\$\{([^{}]*)\}")
 
 #: The largest exponent for ``**``, so that a formula cannot freeze the
 #: converter with a huge number such as ``10 ** 10 ** 10``.
-MAX_EXPONENT = 100
+MAX_EXPONENT = 25
 
 #: The most values that ``linspace`` can make, so that a formula cannot
 #: fill the memory.
-MAX_VALUES = 10_000_000
+MAX_VALUES = 1_000_000
 
 #: The longest formula, in characters. Real formulas are much shorter.
 MAX_LENGTH = 1000
+
+#: The range of whole numbers that a NeXus file can store (64 bits).
+SMALLEST_WHOLE_NUMBER = -(2**63)
+LARGEST_WHOLE_NUMBER = 2**63 - 1
 
 
 class FormulaError(ValueError):
     """A formula is not allowed, or its calculation failed."""
 
 
-def convert_units(value: Any, from_unit: str, to_unit: str) -> Any:
+def as_number(value: Any) -> Any:
+    """
+    Check that a value is a number before a formula calculates with it.
+
+    Allowed are numbers, numpy arrays of numbers and values with a unit.
+    A list or tuple becomes a numpy array, so that [1, 2] * 2 gives [2, 4]
+    and not [1, 2, 1, 2]. A value with a unit is moved into ``ureg``, the
+    unit registry of pynxtools, so that values from different file parsers
+    can be used together.
+
+    Everything else gives a FormulaError. Example: text is refused, because
+    "a" * 10**12 would make a text with 10**12 letters and fill the memory.
+    """
+    if isinstance(value, pint.Quantity):
+        try:
+            value = to_ureg_quantity(value)
+        except pint.errors.PintError as exc:
+            raise FormulaError(f"The unit {value.units} is not known.") from exc
+        return ureg.Quantity(as_number(value.magnitude), value.units)
+    if type(value) is int and not (
+        SMALLEST_WHOLE_NUMBER <= value <= LARGEST_WHOLE_NUMBER
+    ):
+        raise FormulaError("A whole number in the formula is too large.")
+    if type(value) in (int, float, complex):
+        return value
+    if isinstance(value, str):
+        raise FormulaError(f"{value!r} is text, not a number.")
+    if type(value) in (list, tuple):
+        value = np.asarray(value)
+    if type(value) is np.ndarray or isinstance(value, np.generic):
+        if value.dtype.kind in "iufc":
+            return value
+        if value.dtype.kind in "SU":
+            raise FormulaError("Text cannot be used in a calculation.")
+        raise FormulaError(
+            f"Values of type {value.dtype} cannot be used in a calculation."
+        )
+    raise FormulaError(
+        f"Values of type {type(value).__name__} cannot be used in a calculation."
+    )
+
+
+def whole_numbers_to_float(value: Any) -> Any:
+    """
+    Turn whole numbers into floats, also inside arrays and values with a unit.
+
+    Python makes whole numbers as large as needed, which can take very long.
+    A float fails fast instead. Example: 10 ** 25 ** 25 would be a whole number
+    with more than 10**35 digits, while 10.0 ** 25 ** 25 fails at once.
+    """
+    if isinstance(value, ureg.Quantity):
+        return ureg.Quantity(whole_numbers_to_float(value.magnitude), value.units)
+    if isinstance(value, int | np.integer):
+        return float(value)
+    if isinstance(value, np.ndarray) and value.dtype.kind in "iu":
+        return value.astype(np.float64)
+    return value
+
+
+def is_finite(value: Any) -> bool:
+    """Return True if a number, or every number in an array, is not inf or nan."""
+    return bool(np.all(np.isfinite(getattr(value, "magnitude", value))))
+
+
+def without_overflow(function: Callable[..., Any], *values: Any) -> Any:
+    """
+    Calculate ``function(*values)`` and check that the result is not too
+    large to be stored.
+
+    Without this check, some results would be wrong without any warning:
+
+    - numpy keeps whole numbers in 64 bits. A larger result wraps around,
+      e.g. 2**62 * 2 gives a negative number.
+    - Python turns a float that is too large into inf, e.g. 1e308 * 10.
+    - Python makes whole numbers as large as needed, but a NeXus file can only
+      store them up to 64 bits.
+
+    Values that are already inf or nan, e.g. from a file, stay allowed.
+    """
+    result = function(*values)
+    magnitude = getattr(result, "magnitude", result)
+    if type(magnitude) is int:
+        if not SMALLEST_WHOLE_NUMBER <= magnitude <= LARGEST_WHOLE_NUMBER:
+            raise FormulaError("The result is too large to be stored.")
+    elif np.asarray(magnitude).dtype.kind in "iu":
+        # Calculate again with floats, which do not wrap around.
+        limits = np.iinfo(np.asarray(magnitude).dtype)
+        as_float = function(*(whole_numbers_to_float(value) for value in values))
+        as_float = getattr(as_float, "magnitude", as_float)
+        # A float cannot hold the largest whole number exactly, so compare
+        # with the next number above it, e.g. 2**63 for 64 bits.
+        too_large = np.any(as_float >= float(limits.max) + 1)
+        if too_large or np.any(as_float < limits.min):
+            raise FormulaError("The result is too large to be stored.")
+    elif not is_finite(result) and all(is_finite(value) for value in values):
+        raise FormulaError("The result is too large to be stored.")
+    return result
+
+
+def convert_units(value: Any, from_unit: Any, to_unit: Any) -> Any:
     """
     Convert a value from one unit to another.
 
@@ -59,14 +165,12 @@ def convert_units(value: Any, from_unit: str, to_unit: str) -> Any:
     Example: ``convert_units(30000, "V", "kV")`` gives 30 kV. If the value
     already has a unit, ``from_unit`` must fit it.
     """
-    # pint is only loaded when a formula converts units.
-    from pynxtools.units import ureg
-
-    pint = sys.modules["pint"]
-    if isinstance(value, pint.Quantity):
+    for unit in (from_unit, to_unit):
+        if not isinstance(unit, str):
+            raise FormulaError(f"A unit must be text, e.g. 'kV', not {unit!r}.")
+    value = as_number(value)
+    if isinstance(value, ureg.Quantity):
         return value.to(from_unit).to(to_unit)
-    if not np.isscalar(value):
-        value = np.asarray(value)
     return ureg.Quantity(value, from_unit).to(to_unit)
 
 
@@ -102,35 +206,65 @@ def parse_datetime(
 
 def linspace(start: Any, stop: Any, num: Any) -> Any:
     """
-    Make ``num`` evenly spaced values from ``start`` to ``stop``.
+    Make ``num`` evenly spaced values from ``start`` to ``stop``, based on
+    numpy.linspace.
 
-    Example: ``linspace(0, 1, 3)`` gives ``[0.0, 0.5, 1.0]``.
+    Example: ``linspace(0, 1, 3)`` gives ``[0.0, 0.5, 1.0]``. Like in numpy,
+    ``start`` can be larger than ``stop``: ``linspace(1, 0, 3)`` gives
+    ``[1.0, 0.5, 0.0]``.
     """
+    start = as_number(start)
+    stop = as_number(stop)
+    num = as_number(num)
+    # numpy also takes arrays for start and stop and then makes a table of
+    # values, e.g. linspace(0, linspace(0, 1, 3), 4). This is not allowed.
+    if np.ndim(start) != 0 or np.ndim(stop) != 0:
+        raise FormulaError("start and stop of linspace must be single numbers.")
+    if np.ndim(num) != 0 or isinstance(num, ureg.Quantity):
+        raise FormulaError("The number of values of linspace must be one number.")
     # The number of values can come from a file as a float, e.g. 3.0.
-    num = int(num)
-    if num > MAX_VALUES:
-        raise FormulaError(f"linspace can make at most {MAX_VALUES} values.")
-    return np.linspace(start, stop, num)
+    if num != int(num) or not 0 <= num <= MAX_VALUES:
+        raise FormulaError(
+            f"linspace can make 0 to {MAX_VALUES} values, as a whole number."
+        )
+    return np.linspace(start, stop, int(num))
 
 
-#: The functions that a formula can use.
+def round_number(value: Any, decimals: Any = 0) -> Any:
+    """
+    Round a value to ``decimals`` digits after the point, based on numpy.round.
+
+    Example: ``round(3.14159, 2)`` gives 3.14.
+    """
+    decimals = as_number(decimals)
+    if (
+        np.ndim(decimals) != 0
+        or isinstance(decimals, ureg.Quantity)
+        or decimals != int(decimals)
+    ):
+        raise FormulaError("The number of digits for round must be a whole number.")
+    return np.round(as_number(value), int(decimals))
+
+
+#: The functions that a formula can use. Each numpy function only gets
+#: numbers, checked with ``as_number``, and nothing else from the formula.
 FUNCTIONS: dict[str, Callable[..., Any]] = {
     "convert_units": convert_units,
     "parse_datetime": parse_datetime,
     "linspace": linspace,
-    "mean": np.mean,
-    "sum": np.sum,
-    "min": np.min,
-    "max": np.max,
-    "abs": np.abs,
-    "sqrt": np.sqrt,
-    "exp": np.exp,
-    "log": np.log,
-    "log10": np.log10,
-    "sin": np.sin,
-    "cos": np.cos,
-    "tan": np.tan,
-    "round": np.round,
+    "mean": lambda x: np.mean(as_number(x)),
+    "sum": lambda x: without_overflow(np.sum, as_number(x)),
+    "min": lambda x: np.min(as_number(x)),
+    "max": lambda x: np.max(as_number(x)),
+    "abs": lambda x: without_overflow(np.abs, as_number(x)),
+    "sqrt": lambda x: np.sqrt(as_number(x)),
+    "exp": lambda x: np.exp(as_number(x)),
+    "log": lambda x: np.log(as_number(x)),
+    "log10": lambda x: np.log10(as_number(x)),
+    "sin": lambda x: np.sin(as_number(x)),
+    "cos": lambda x: np.cos(as_number(x)),
+    "tan": lambda x: np.tan(as_number(x)),
+    "round": round_number,
 }
 
 BINARY_OPERATORS: dict[type, Callable[[Any, Any], Any]] = {
@@ -196,31 +330,55 @@ def power(base: Any, exponent: Any) -> Any:
     """
     Calculate ``base ** exponent``.
 
-    Exponents larger than MAX_EXPONENT give an error.
+    The exponent must be a finite number between -MAX_EXPONENT and
+    MAX_EXPONENT. Whole numbers in the base become floats first, so that the
+    result cannot grow without end (see ``whole_numbers_to_float``).
     """
-    size = np.abs(np.asarray(getattr(exponent, "magnitude", exponent)))
-    if np.any(size > MAX_EXPONENT):
-        raise FormulaError(f"Exponents larger than {MAX_EXPONENT} are not allowed.")
-    # Python makes whole numbers as large as needed, which can take very long.
-    # A float fails fast instead, e.g. 10.0 ** 100 ** 100.
-    if isinstance(base, int):
-        base = float(base)
-    return base**exponent
+    size = np.asarray(getattr(exponent, "magnitude", exponent))
+    if (
+        size.dtype.kind not in "iuf"
+        or not np.all(np.isfinite(size))
+        or np.any(np.abs(size) > MAX_EXPONENT)
+    ):
+        raise FormulaError(
+            f"Exponents must be finite numbers between {-MAX_EXPONENT} "
+            f"and {MAX_EXPONENT}."
+        )
+    result = whole_numbers_to_float(base) ** exponent
+    # Python gives a complex number for e.g. (-8.0) ** 0.5, without an error.
+    if np.iscomplexobj(getattr(result, "magnitude", result)) and not np.iscomplexobj(
+        getattr(base, "magnitude", base)
+    ):
+        raise FormulaError(
+            "A negative number cannot be raised to a fractional power, "
+            "e.g. (-8) ** 0.5."
+        )
+    return result
 
 
-def as_number(value: Any) -> Any:
+def check_size(left: Any, right: Any) -> None:
     """
-    Check a value before ``+ - * / **`` use it.
+    Raise FormulaError if ``left`` and ``right`` together would make a
+    larger array than each of them.
 
-    Text is refused: "a" * 10**12 would make a text with 10**12 letters
-    and fill the memory. A list becomes a numpy array, so that [1, 2] * 2
-    gives [2, 4] and not [1, 2, 1, 2].
+    numpy combines arrays of different shapes into a table, e.g. 1000 rows
+    times 1000 columns give 1,000,000 values. A formula should only work
+    value by value, so this is not allowed. Large arrays from a file still
+    work, e.g. an image times 1000.
     """
-    if isinstance(value, str | bytes | dict):
-        raise FormulaError(f"{value!r} is not a number.")
-    if isinstance(value, list | tuple):
-        return np.asarray(value)
-    return value
+    left_shape, right_shape = np.shape(left), np.shape(right)
+    try:
+        shape = np.broadcast_shapes(left_shape, right_shape)
+    except ValueError as exc:
+        raise FormulaError(
+            f"Arrays with the shapes {left_shape} and {right_shape} do not fit."
+        ) from exc
+    size = int(np.prod(shape))
+    if size > max(int(np.prod(left_shape)), int(np.prod(right_shape))):
+        raise FormulaError(
+            f"Arrays with the shapes {left_shape} and {right_shape} would make "
+            f"a table of {size} values. Only value by value is allowed."
+        )
 
 
 def calculate(node: ast.AST, values: dict[str, Any]) -> Any:
@@ -238,16 +396,24 @@ def calculate(node: ast.AST, values: dict[str, Any]) -> Any:
         return values[node.id]
     if isinstance(node, ast.UnaryOp):
         operand = as_number(calculate(node.operand, values))
-        return UNARY_OPERATORS[type(node.op)](operand)
+        return without_overflow(UNARY_OPERATORS[type(node.op)], operand)
     if isinstance(node, ast.BinOp):
         left = as_number(calculate(node.left, values))
         right = as_number(calculate(node.right, values))
+        check_size(left, right)
         if isinstance(node.op, ast.Pow):
-            return power(left, right)
-        return BINARY_OPERATORS[type(node.op)](left, right)
+            return without_overflow(power, left, right)
+        return without_overflow(BINARY_OPERATORS[type(node.op)], left, right)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         arguments = [calculate(argument, values) for argument in node.args]
-        return FUNCTIONS[node.func.id](*arguments)
+        function = FUNCTIONS[node.func.id]
+        try:
+            inspect.signature(function).bind(*arguments)
+        except TypeError as exc:
+            raise FormulaError(
+                f"{node.func.id} cannot take {len(arguments)} values."
+            ) from exc
+        return function(*arguments)
     raise FormulaError(f"{type(node).__name__} is not allowed.")
 
 
@@ -273,7 +439,7 @@ def evaluate_formula(expression: str, resolve: Callable[[str], Any]) -> Any:
         references.append(reference)
         return f"__ref{len(references) - 1}"
 
-    text = REFERENCE.sub(to_name, expression).strip()
+    text = FORMULA_REFERENCE.sub(to_name, expression).strip()
     if not text:
         raise FormulaError("The formula is empty.")
     if len(text) > MAX_LENGTH:
@@ -295,7 +461,10 @@ def evaluate_formula(expression: str, resolve: Callable[[str], Any]) -> Any:
             return None
         values[f"__ref{index}"] = value
     try:
-        return calculate(tree, values)
+        # numpy normally only warns if a result is too large or not defined,
+        # e.g. exp(1000) or log(0), and writes inf or nan. Here it fails.
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            return calculate(tree, values)
     except FormulaError:
         raise
     # pint and numpy raise these for values or units that do not fit.
