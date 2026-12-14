@@ -432,23 +432,24 @@ class MyDataReader(MultiFormatReader):
 
 - **Formulas**: A formula calculates a value from other values. Write `@formula:`, then the calculation. Put each value that you use inside `${...}`.
 
-  Example: the pulse energy of a laser is its power divided by its repetition rate.
+  Example: the pulse energy of a pulsed laser is its average power divided by its repetition rate.
   ```json
   "/ENTRY/INSTRUMENT[instrument]/laser/pulse_energy": "@formula:${@attrs:laser/power} / ${@attrs:laser/rep_rate}",
   "/ENTRY/INSTRUMENT[instrument]/laser/pulse_energy/@units": "mJ"
   ```
-  If the file has a power of 2 W and a repetition rate of 1000 Hz, the NeXus file gets a pulse energy of 2 mJ.
+  If the input file specifies an average laser power of 2 W and a repetition rate of 1000 Hz, the calculated pulse energy of 2 mJ is stored in the NeXus file.
 
-  **What can go inside `${...}`**
+  **What can be referenced inside `${...}`**
 
     - A lookup: `${@attrs:...}`, `${@data:...}` or `${@eln:...}`.
     - A NeXus path from the same config file, e.g. `${/ENTRY/DATA[data]/energy}`.
 
-  **What a formula can use**
+  **Supported formula syntax**
 
     - Numbers, `+`, `-`, `*`, `/`, `**` (to the power of) and brackets.
     - These functions: `mean`, `sum`, `min`, `max`, `abs`, `sqrt`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `round`, and `convert_units`, `linspace` and `parse_datetime` (see below).
-    - Nothing else. This keeps config files safe: a formula cannot run other code.
+    - Formula evaluation is restricted to the expressions, operators, and functions listed above. This prevents arbitrary code execution through formulas in configuration files.
+    - Formulas are still powerful: they change the values that are written to the NeXus file. Use them with care, and check the results.
 
   **Units**
 
@@ -457,7 +458,7 @@ class MyDataReader(MultiFormatReader):
 
   **Other functions**
 
-    - `linspace(start, stop, number)` makes evenly spaced values. Example: `linspace(0, 1, 3)` gives 0, 0.5 and 1.
+    - `linspace(start, stop, number)` makes evenly spaced values, based on numpy.linspace. Example: `linspace(0, 1, 3)` gives 0, 0.5 and 1. `start` and `stop` must be single numbers, and `start` can be larger than `stop`.
     - `parse_datetime(time, format, time_zone)` writes a time in the ISO 8601 form. Example: `"@formula:parse_datetime(${@attrs:start}, '%d.%m.%Y %H:%M', 'Europe/Berlin')"` turns `10.12.2026 15:00` into `2026-12-10T15:00:00+01:00`. The time zone is only used if the time has none. Without any time zone, the time is written without one, and you get a warning.
 
   **Good to know**
@@ -465,6 +466,7 @@ class MyDataReader(MultiFormatReader):
     - Formulas are calculated after all other keys. So a formula can use a NeXus path from anywhere in the config file. It can use the result of another formula only if that formula comes earlier in the config file.
     - If a value in `${...}` is missing, the formula gives no value, like a lookup that finds nothing. `"!"` and lists of options work as usual.
     - Numbers that are stored as text in a file, e.g. `"3.5"`, are used as numbers. Other text cannot be used in a calculation.
+    - Limits keep the time and memory of a formula small: exponents go from -25 to 25, `linspace` makes at most 1,000,000 values, and two arrays are only combined value by value. A result that is too large or not defined, e.g. `exp(1000)` or `log(0)`, gives a warning and no value.
     - In a key with `*`, only the `*` inside `${...}` is replaced, e.g. `"AXISNAME[*]": "@formula:${@data:*.values} * 1000"`. The `*` outside still means "times".
     - A formula with a mistake, e.g. a missing bracket or an unknown function, gives a warning and no value.
 

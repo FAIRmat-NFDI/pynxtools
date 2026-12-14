@@ -21,7 +21,11 @@ from typing import Any, ClassVar, Union
 
 import yaml
 
-from pynxtools.dataconverter.formula import REFERENCE, FormulaError, evaluate_formula
+from pynxtools.dataconverter.formula import (
+    FORMULA_REFERENCE,
+    FormulaError,
+    evaluate_formula,
+)
 from pynxtools.dataconverter.helpers import get_pynxtools_version
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser, did_you_mean
@@ -66,7 +70,7 @@ def fill_wildcard_data_indices(config_file_dict, key, value, dims):
             # In a formula, "*" also means "times". So only replace it
             # inside ${...}: "${@data:*.values} * 2" becomes
             # "${@data:energy.values} * 2".
-            new_val = REFERENCE.sub(
+            new_val = FORMULA_REFERENCE.sub(
                 lambda match: match[0].replace("*", dim),
                 value,
             )
@@ -151,19 +155,22 @@ class ParseJsonCallbacks:
 
         Each ``${...}`` in the formula is either a lookup, e.g.
         ``${@attrs:laser/power}``, or a NeXus path that is already filled,
-        e.g. ``${/ENTRY/INSTRUMENT[instrument]/energy}``. If one of them has
-        no value, the formula has no value either. A formula that is not
-        allowed or fails gives a warning and no value.
+        e.g. ``${/ENTRY/INSTRUMENT[instrument]/energy}``.
+
+        The formula can only be evaluated if all referenced values are
+        available. If any value is missing, no result is returned.
+        Unsupported expressions or errors during formula evaluation are
+        reported as warnings, and no result is returned.
         """
         try:
             return evaluate_formula(
-                value, lambda reference: self.resolve(key, reference)
+                value, lambda reference: self._resolve(key, reference)
             )
         except FormulaError as exc:
             logger.warning(f"The formula for {key} ({value}) gives no value. {exc}")
             return None
 
-    def resolve(self, key: str, reference: str) -> Any:
+    def _resolve(self, key: str, reference: str) -> Any:
         """
         Return the value of one ``${...}`` in a formula, or None.
 
@@ -390,9 +397,10 @@ def fill_from_config(
         """
         The function to sort the dict by.
 
-        Keys with "!" come first, then all others, and formulas last, so
-        that formulas can use the values of the other keys. Python's sorted
-        keeps the order of keys with the same sort key.
+        Evaluates values prefixed with ``!`` first, followed by regular values
+        and then formulas. This makes referenced values available before
+        formula evaluation. Python's ``sorted`` preserves the relative order
+        within each group.
         """
         value = keyval[1]
         if not isinstance(value, str):
@@ -973,7 +981,7 @@ class MultiFormatReader(BaseReader):
             reference
             for value in values
             for reference in (
-                REFERENCE.findall(value)
+                FORMULA_REFERENCE.findall(value)
                 if isinstance(value, str) and "@formula:" in value
                 else [value]
             )

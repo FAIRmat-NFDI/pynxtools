@@ -164,6 +164,7 @@ elist
 ellips
 ellipsometry
 emittance
+errstate
 execinfo
 fairmat
 fillvalue
@@ -201,6 +202,7 @@ iinfo
 imagej
 infile
 instancename
+iscomplexobj
 isdt
 isscalar
 issubdtype
