@@ -19,6 +19,7 @@ To avoid this ambiguity, the generated files are licensed under LGPL-3.0-or-late
 - Most of the codebase, including the parsers, readers, and the generator (the code for programmatic generating of Python NOMAD metainfo classes from NeXus NXDL/XML files), is licensed under Apache-2.0.
 - The generated NeXus metainfo classes (`base_classes/` and `applications/`) are licensed under LGPL-3.0-or-later.
 - A small number of vendored third-party files keep their original license — e.g. `src/pynxtools/dataconverter/hdfdict.py` is adapted from the MIT-licensed [`hdfdict`](https://github.com/SiggiGue/hdfdict) project and stays MIT-licensed.
+- The unit definition files `src/pynxtools/units/default_en.txt` and `src/pynxtools/units/constants_en.txt` are copied from NOMAD, which adapted them from [Pint](https://github.com/hgrecco/pint). They are licensed under Apache-2.0 AND BSD-3-Clause, as stated in their headers.
 
 ## How it's marked
 
