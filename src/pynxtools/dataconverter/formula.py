@@ -49,6 +49,12 @@ MAX_VALUES = 1_000_000
 #: The longest formula, in characters. Real formulas are much shorter.
 MAX_LENGTH = 1000
 
+#: The longest chain of formulas that wait for each other, e.g. "a" needs
+#: "b", which needs "c" (a chain of 3). Real chains have 2 or 3 formulas.
+#: Without a limit, a chain of a few hundred formulas would stop the whole
+#: conversion with a Python error (RecursionError).
+MAX_CHAIN = 20
+
 #: The range of whole numbers that a NeXus file can store (64 bits).
 SMALLEST_WHOLE_NUMBER = -(2**63)
 LARGEST_WHOLE_NUMBER = 2**63 - 1
