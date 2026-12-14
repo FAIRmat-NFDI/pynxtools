@@ -463,7 +463,7 @@ class MyDataReader(MultiFormatReader):
 
   **Good to know**
 
-    - Formulas are calculated after all other keys. So a formula can use a NeXus path from anywhere in the config file. It can use the result of another formula only if that formula comes earlier in the config file.
+    - Formulas are calculated after all other keys. So a formula can use a NeXus path from anywhere in the config file. This also works for the result of another formula: a formula that is needed is calculated first. Formulas that need each other in a loop, e.g. `a` needs `b` and `b` needs `a`, give a warning and no value. The same happens if more than 20 formulas wait for each other in a chain.
     - If a value in `${...}` is missing, the formula gives no value, like a lookup that finds nothing. `"!"` and lists of options work as usual.
     - Numbers that are stored as text in a file, e.g. `"3.5"`, are used as numbers. Other text cannot be used in a calculation.
     - Limits keep the time and memory of a formula small: exponents go from -25 to 25, `linspace` makes at most 1,000,000 values, and two arrays are only combined value by value. A result that is too large or not defined, e.g. `exp(1000)` or `log(0)`, gives a warning and no value.

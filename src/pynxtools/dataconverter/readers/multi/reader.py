@@ -23,6 +23,7 @@ import yaml
 
 from pynxtools.dataconverter.formula import (
     FORMULA_REFERENCE,
+    MAX_CHAIN,
     FormulaError,
     evaluate_formula,
 )
@@ -142,6 +143,9 @@ class ParseJsonCallbacks:
         self.dims = dims if dims is not None else lambda *_, **__: []
         self.entry_name = entry_name
         self.filled = {}
+        # Calculates the formula of a key now, if it is not calculated yet.
+        # fill_from_config sets it, so a formula can use any other formula.
+        self.fill_formula: Callable[[str], None] = lambda key: None
 
     def link_callback(self, key: str, value: str) -> dict[str, Any]:
         """
@@ -155,7 +159,8 @@ class ParseJsonCallbacks:
 
         Each ``${...}`` in the formula is either a lookup, e.g.
         ``${@attrs:laser/power}``, or a NeXus path that is already filled,
-        e.g. ``${/ENTRY/INSTRUMENT[instrument]/energy}``.
+        e.g. ``${/ENTRY/INSTRUMENT[instrument]/energy}``. If that path has a
+        formula that is not calculated yet, it is calculated first.
 
         The formula can only be evaluated if all referenced values are
         available. If any value is missing, no result is returned.
@@ -190,6 +195,11 @@ class ParseJsonCallbacks:
             path = reference.replace("/ENTRY/", name, 1)
             path = path.replace("/ENTRY[entry]/", name, 1)
             value = self.filled.get(path)
+            if value is None:
+                # The value may come from a formula that is not calculated
+                # yet, e.g. one further down in the config file.
+                self.fill_formula(path)
+                value = self.filled.get(path)
         # Numbers in files are often text, e.g. "3.5". Use them as numbers.
         if isinstance(value, str) and not is_boolean(value):
             if is_integer(value):
@@ -417,11 +427,64 @@ def fill_from_config(
     new_entry_dict: dict[str, Any] = {}
     # Formulas can use the values that are filled so far.
     callbacks.filled = new_entry_dict
+
+    # The formulas of the current entry that are not calculated yet, e.g.
+    # {"/ENTRY[entry_1]/energy": "@formula:${@attrs:energy} * 1000"}.
+    pending_formulas: dict[str, str] = {}
+    # The formulas that are being calculated right now.
+    formulas_in_progress: set[str] = set()
+
+    def fill_formula(key: str) -> None:
+        """
+        Calculate the formula for ``key`` now, if it is not calculated yet.
+
+        A formula that needs another formula calls this, so the order of the
+        formulas in the config file does not matter. Raises FormulaError if
+        formulas need each other in a loop, e.g. "a" needs "b" and "b" needs
+        "a", because they would never finish. Also raises FormulaError if more
+        than MAX_CHAIN formulas wait for each other.
+        """
+        if key in formulas_in_progress:
+            raise FormulaError(
+                f"The formulas for {key} and the formulas it uses "
+                "need each other in a loop."
+            )
+        if len(formulas_in_progress) >= MAX_CHAIN:
+            raise FormulaError(
+                f"More than {MAX_CHAIN} formulas wait for each other in a chain."
+            )
+        if key not in pending_formulas:
+            return
+        value = pending_formulas.pop(key)
+        formulas_in_progress.add(key)
+        try:
+            resolve_special_keys(
+                new_entry_dict,
+                key,
+                value,
+                optional_groups_to_remove,
+                callbacks,
+                suppress_warning,
+                missing_keys,
+            )
+        finally:
+            formulas_in_progress.discard(key)
+
+    callbacks.fill_formula = fill_formula
     # Process '!...' keys first. The order is the same for every entry,
     # so sort only once.
     sorted_keys = dict(sorted(config_dict.items(), key=dict_sort_key))
     for entry_name in entry_names:
         callbacks.entry_name = entry_name
+        # Keys with "*" are left out: they stand for several keys.
+        pending_formulas.clear()
+        pending_formulas.update(
+            {
+                key.replace("/ENTRY/", f"/ENTRY[{entry_name}]/"): value
+                for key, value in sorted_keys.items()
+                if "*" not in key and isinstance(value, str) and "@formula:" in value
+            }
+        )
         for key in sorted_keys:
             value = config_dict[key]
             key = key.replace("/ENTRY/", f"/ENTRY[{entry_name}]/")
@@ -444,6 +507,10 @@ def fill_from_config(
                         missing_keys,
                     )
                 new_entry_dict.update(dim_data)
+                continue
+
+            if key in pending_formulas:
+                fill_formula(key)
                 continue
 
             resolve_special_keys(

@@ -115,24 +115,76 @@ def test_each_entry_uses_its_own_values():
     assert result["/ENTRY[entry_2]/pulse_energy"] == pytest.approx(0.003)
 
 
-def test_formula_can_use_an_earlier_formula():
+def test_formula_can_use_another_formula():
     """
-    A formula can use the result of a formula that comes before it in the
-    config, but not of one that comes after it.
+    A formula can use the result of another formula, wherever that formula
+    is in the config file. A formula that is needed is calculated first.
 
-    Formulas are calculated in the order of the config file.
+    Example: "eight_times" needs "four_times" and "double", which both come
+    further down in the file. "plus_one" needs "double", which comes earlier.
     """
     config = {
-        "/ENTRY/double": "@formula:${@attrs:power} * 2",
-        "/ENTRY/after_double": "@formula:${/ENTRY/double} + 1",
-        "/ENTRY/before_triple": "@formula:${/ENTRY/triple} + 1",
-        "/ENTRY/triple": "@formula:${@attrs:power} * 3",
+        "/ENTRY/eight_times": "@formula:${/ENTRY/four_times} * 2",
+        "/ENTRY/four_times": "@formula:${/ENTRY/double} * 2",
+        "/ENTRY/double": "@formula:${/ENTRY/power} * 2",
+        "/ENTRY/power": "@attrs:power",
+        "/ENTRY/plus_one": "@formula:${/ENTRY/double} + 1",
     }
 
+    result = fill(config, entry_names=("entry_1", "entry_2"))
+
+    # power is 2 in entry_1 and 6 in entry_2.
+    for entry, power in (("entry_1", 2), ("entry_2", 6)):
+        assert result[f"/ENTRY[{entry}]/double"] == power * 2
+        assert result[f"/ENTRY[{entry}]/four_times"] == power * 4
+        assert result[f"/ENTRY[{entry}]/eight_times"] == power * 8
+        assert result[f"/ENTRY[{entry}]/plus_one"] == power * 2 + 1
+
+
+#: 30 formulas in a chain: k0 needs k1, k1 needs k2, and so on.
+LONG_CHAIN = {f"/ENTRY/k{i}": f"@formula:${{/ENTRY/k{i + 1}}} + 1" for i in range(30)}
+
+
+@pytest.mark.parametrize(
+    "config, message",
+    [
+        pytest.param(
+            {
+                "/ENTRY/a": "@formula:${/ENTRY/b} + 1",
+                "/ENTRY/b": "@formula:${/ENTRY/a} + 1",
+            },
+            "need each other in a loop",
+            id="two-formulas-need-each-other",
+        ),
+        pytest.param(
+            {"/ENTRY/a": "@formula:${/ENTRY/a} + 1"},
+            "need each other in a loop",
+            id="formula-needs-itself",
+        ),
+        pytest.param(
+            {**LONG_CHAIN, "/ENTRY/k30": "@attrs:power"},
+            "wait for each other in a chain",
+            id="chain-too-long",
+        ),
+    ],
+)
+def test_formulas_that_cannot_finish_give_a_warning(pynx_caplog, config, message):
+    """
+    Formulas that need each other, e.g. "a" needs "b" and "b" needs "a",
+    give a warning and no value. Otherwise they would never finish.
+
+    A very long chain of formulas that wait for each other also gives a
+    warning, before Python stops with an error.
+    """
     result = fill(config)
 
-    assert result["/ENTRY[entry_1]/after_double"] == 5
-    assert "/ENTRY[entry_1]/before_triple" not in result
+    assert "/ENTRY[entry_1]/a" not in result
+    assert "/ENTRY[entry_1]/k0" not in result
+    warnings = [
+        r.getMessage() for r in pynx_caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert message in warnings[0]
 
 
 def test_formula_with_star_in_the_key():
