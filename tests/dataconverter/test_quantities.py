@@ -10,6 +10,7 @@ import logging
 from typing import Any
 
 import numpy as np
+import pint
 import pytest
 
 import pynxtools.dataconverter.convert as dataconverter
@@ -17,6 +18,13 @@ from pynxtools.dataconverter.helpers import convert_quantities
 from pynxtools.dataconverter.helpers import logger as pynx_logger
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.units import ureg
+
+#: A unit registry that is not the one of pynxtools, like a file parser may use.
+#: It has a unit of its own, which pynxtools and NOMAD do not know, and it
+#: prints units in short form, e.g. a micro sign for micrometer.
+OTHER_UREG = pint.UnitRegistry()
+OTHER_UREG.define("parser_meter = 2 * meter")
+OTHER_UREG.formatter.default_format = "~P"
 
 
 @pytest.fixture
@@ -93,6 +101,44 @@ def pynx_caplog(caplog):
             "volt",
             True,
             id="unknown-unit-warns",
+        ),
+        pytest.param(
+            {"voltage": OTHER_UREG.Quantity(30000, "V"), "voltage/@units": "kV"},
+            30.0,
+            "kV",
+            False,
+            id="quantity-from-another-unit-registry",
+        ),
+        pytest.param(
+            {"size": OTHER_UREG.Quantity(2, "um")},
+            2,
+            "micrometer",
+            False,
+            id="short-unit-text-from-another-unit-registry",
+        ),
+        pytest.param(
+            {"temperature": OTHER_UREG.Quantity(25, "degC"), "temperature/@units": "K"},
+            298.15,
+            "K",
+            False,
+            id="temperature-with-an-offset",
+        ),
+        pytest.param(
+            {
+                "length": OTHER_UREG.Quantity(3, "parser_meter"),
+                "length/@units": "m",
+            },
+            6,
+            "m",
+            False,
+            id="unknown-unit-converted-to-the-unit-from-the-config",
+        ),
+        pytest.param(
+            {"length": OTHER_UREG.Quantity(3, "parser_meter")},
+            3,
+            "parser_meter",
+            True,
+            id="unit-that-nomad-does-not-know-warns",
         ),
         pytest.param(
             {"voltage": 30000, "voltage/@units": "kV"},

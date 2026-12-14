@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import re
-import sys
 from collections.abc import Mapping, MutableMapping, Sequence
 from datetime import UTC, datetime
 from enum import Enum, auto
@@ -20,6 +19,7 @@ from typing import Any, Literal, Optional, Union, cast
 import h5py
 import lxml.etree as ET
 import numpy as np
+import pint
 from ase.data import chemical_symbols
 
 from pynxtools import get_nexus_version, get_nexus_version_hash
@@ -68,6 +68,7 @@ from pynxtools.nexus.utils import (
     remove_namespace_from_tag,
     strip_nx_prefix,
 )
+from pynxtools.units import to_ureg_quantity, ureg
 
 logger = logging.getLogger("pynxtools")
 
@@ -964,16 +965,17 @@ def convert_quantities(data: MutableMapping[str, Any]) -> None:
     If the conversion fails, a warning is logged and the value keeps its own
     unit, so the written data is still correct.
 
+    All units are checked with ``pynxtools.units.ureg``, the unit registry of
+    NOMAD, so that NOMAD understands the units in the NeXus file.
+
     Example: ``{"voltage": Quantity(30000, "V"), "voltage/@units": "kV"}``
     becomes ``{"voltage": 30.0, "voltage/@units": "kV"}``.
     """
-    # A value can only be a pint quantity if the code that made it has
-    # already loaded pint. So pint is looked up here instead of imported.
-    pint = sys.modules.get("pint")
-    if pint is None:
-        return
     # Find the quantities first, because the loop below changes the data.
-    quantity_keys = [key for key in data.keys() if isinstance(data[key], pint.Quantity)]
+    # pint.Quantity also finds quantities from other unit registries.
+    quantity_keys = [
+        key for key, value in data.items() if isinstance(value, pint.Quantity)
+    ]
     for key in quantity_keys:
         value = data[key]
         # pint calls a quantity without a unit "dimensionless". Its own
@@ -985,6 +987,12 @@ def convert_quantities(data: MutableMapping[str, Any]) -> None:
             continue
         units_key = f"{key}/@units"
         target_unit = data.get(units_key)
+        try:
+            value = to_ureg_quantity(value)
+        except pint.errors.PintError:
+            # The unit is not in ureg, e.g. a unit that a file parser defined
+            # itself. It may still be converted to the unit from the config.
+            pass
         if target_unit is not None:
             try:
                 value = value.to(target_unit)
@@ -994,6 +1002,14 @@ def convert_quantities(data: MutableMapping[str, Any]) -> None:
                     f"{target_unit}, so it keeps its own unit."
                 )
                 target_unit = None
+        if not isinstance(value, ureg.Quantity):
+            try:
+                value = to_ureg_quantity(value)
+            except pint.errors.PintError:
+                logger.warning(
+                    f"The unit of {key} ({value.units}) is not known to "
+                    "pynxtools and NOMAD, so it is written as it is."
+                )
         data[key] = value.magnitude
         data[units_key] = target_unit if target_unit is not None else str(value.units)
 
