@@ -18,6 +18,34 @@ except ImportError as exc:
     ureg = UnitRegistry(os.path.join(os.path.dirname(__file__), "default_en.txt"))
 
 
+def to_ureg_quantity(value: Any) -> Any:
+    """
+    Make a value with a unit (a pint quantity) into a quantity of ``ureg``.
+
+    pint can only calculate with quantities from the same unit registry, and
+    a file parser may make its quantities with another one. So the quantity
+    is made again in ``ureg``, from its number and the name of its unit.
+    ``ureg`` is the unit registry of NOMAD, so NOMAD understands every unit
+    of the result.
+
+    The number and the unit stay the same, only the registry changes.
+    Example: a file parser makes 2 micrometer with its own registry. pint
+    cannot add this to ``ureg.Quantity(1, "m")`` and raises an error. After
+    this function, it is 2 micrometer in ``ureg``, and adding it works.
+
+    Raises UndefinedUnitError if ``ureg`` does not know the unit.
+    """
+    if isinstance(value, ureg.Quantity):
+        return value
+    # Build the unit from the full names of its parts and their powers, e.g.
+    # "meter" and 2. The short text of a unit depends on how the other
+    # registry prints units, e.g. "m**2" or with a raised 2, so it is not used.
+    unit = ureg.dimensionless
+    for name, power in value.unit_items():
+        unit *= ureg.Unit(name) ** power
+    return ureg.Quantity(value.magnitude, unit)
+
+
 class NXUnitSet:
     """
     Maps from `NX_` unit_categories (or unit examples) to dimensionality.

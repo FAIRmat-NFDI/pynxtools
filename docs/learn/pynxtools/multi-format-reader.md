@@ -372,6 +372,20 @@ class MyDataReader(MultiFormatReader):
     ```
     the whole parent group `/ENTRY/INSTRUMENT[instrument]/energy_resolution` will _not_ be written in case that there is no value for `@attrs:metadata/instrument/electronanalyzer/energy_resolution"`, thus preventing the aforementioned error.
 
+- **Values with a unit**: A file parser can return a value together with its unit, as a `pint.Quantity`, e.g. `ureg.Quantity(30000, "V")`. Use the unit registry of pynxtools for this (`from pynxtools.units import ureg`). It is the same as in NOMAD, so NOMAD understands all units in the NeXus file. In the config file, you then only write the unit that you want in the NeXus file:
+  ```json
+  "/ENTRY/INSTRUMENT[instrument]/beam/voltage": "@attrs:HV",
+  "/ENTRY/INSTRUMENT[instrument]/beam/voltage/@units": "kV"
+  ```
+  The NeXus file then gets `voltage = 30.0` with the unit `kV`. Other cases:
+
+    - The config file gives no unit: the value is written in its own unit (here `volt`).
+    - The unit in the config file does not fit, e.g. `"s"` for a voltage: you get a warning, and the value is written in its own unit.
+    - The value has no unit: it is written as it is, with the unit from the config file.
+    - The unit of the value is not known in the unit registry of pynxtools, e.g. a unit that a file parser defined itself: if the config file gives a unit, the value is converted to it. Otherwise, you get a warning, and the value is written with its unit as it is.
+
+    This works for every reader, not only for the MultiFormatReader, and also for values from `post_process`.
+
 ## Last steps on the filled template
 
 ```python title="multi/reader.py"
