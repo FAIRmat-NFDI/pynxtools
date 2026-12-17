@@ -22,6 +22,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import h5py
+import numpy as np
 import pytest
 import structlog
 
@@ -399,13 +400,11 @@ def test_nexus_v2_parity_structural(parse_v2_entry):
 
 
 def test_nexus_v2_prescan_detects_definition():
-    """Pre-scan must detect the NXarpes definition in the ARPES file."""
-    from pynxtools.nexus.handler import NexusFileHandler
-    from pynxtools.nomad.parsers.parser_v2 import _PrescanVisitor
+    """The entry scan must detect the NXarpes definition in the ARPES file."""
+    from pynxtools.nomad.parsers.parser_v2 import _scan_entries
 
-    prescan = _PrescanVisitor()
-    NexusFileHandler(ARPES_FILE).prescan(prescan)
-    assert prescan.entry_definitions == {"entry": "NXarpes"}
+    with h5py.File(ARPES_FILE, "r") as h5file:
+        assert _scan_entries(h5file) == {"entry": "NXarpes"}
 
 
 # ---------------------------------------------------------------------------
@@ -516,34 +515,13 @@ def test_nexus_v2_entry_fallback_normalize_does_not_crash(tmp_path, parse_v2_ent
 # Files with several NXentry groups
 # ---------------------------------------------------------------------------
 
-#: Entry name -> (title, definition) of the entries in ``multi_entry_nxs``.
-MULTI_ENTRIES = {
-    "entry_a": ("title A", "NXarpes"),
-    "entry_b": ("title B", "NXarpes"),
-    "entry_c": ("title C", None),
-}
-
-
-@pytest.fixture
-def multi_entry_nxs(tmp_path) -> Path:
-    """Return a NeXus file with several NXentry groups."""
-    path = tmp_path / "multi_entry.nxs"
-    with h5py.File(path, "w") as f:
-        f.attrs["NX_class"] = "NXroot"
-        f.attrs["file_name"] = "multi_entry.nxs"
-        for name, (title, definition) in MULTI_ENTRIES.items():
-            entry = f.create_group(name)
-            entry.attrs["NX_class"] = "NXentry"
-            entry["title"] = title
-            if definition is not None:
-                entry["definition"] = definition
-    return path
-
 
 @pytest.mark.parametrize(
     "file_fixture, expected",
     [
-        pytest.param("multi_entry_nxs", sorted(MULTI_ENTRIES), id="multiple"),
+        pytest.param(
+            "multi_entry_nxs", ["entry_a", "entry_b", "entry_c"], id="multiple"
+        ),
         pytest.param("arpes_file", ["entry"], id="single"),
     ],
 )
@@ -555,21 +533,29 @@ def test_nexus_v2_is_mainfile_returns_entry_names(file_fixture, expected, reques
     assert parser.is_mainfile(str(path), "application/x-hdf5", buffer, "") == expected
 
 
-def test_nexus_v2_multi_entry_file(multi_entry_nxs, parse_v2):
-    """The file and each NXentry get their own archive with their own data."""
+def test_nexus_v2_multi_entry_file(multi_entry_nxs, multi_entries, parse_v2):
+    """The file and each NXentry get their own archive with only their own data."""
     archive, child_archives = parse_v2(multi_entry_nxs)
 
     assert isinstance(archive.data, Root)
     assert archive.data.file_name == "multi_entry.nxs"
-    assert archive.data.m_entry_paths == sorted(MULTI_ENTRIES)
-    assert archive.results.eln.methods == ["Arpes"]
+    assert archive.data.m_entry_paths == sorted(multi_entries)
+    assert "Arpes" in archive.results.eln.methods
 
-    assert sorted(child_archives) == sorted(MULTI_ENTRIES)
-    for name, (title, definition) in MULTI_ENTRIES.items():
+    assert sorted(child_archives) == sorted(multi_entries)
+    for name, (title, definition) in multi_entries.items():
         data = child_archives[name].data
+        assert data.__dict__["nx_name"] == name
         assert data.title == title
-        assert type(data).__name__ == ("Arpes" if definition else "Entry")
+        assert type(data).__name__ == ("Arpes" if definition == "NXarpes" else "Entry")
         assert child_archives[name].metadata.entry_name == f"multi_entry - {name}"
+
+    # An unknown definition falls back to the generic Entry, resolved against
+    # the NeXus base classes, so variadic NXdata fields are still mapped.
+    fallback = child_archives["entry_c"].data
+    assert type(fallback) is Entry
+    assert "data" in fallback.data[0].DATA
+    assert {"angles", "energies", "delays"} <= set(fallback.data[0].AXISNAME)
 
 
 def test_nexus_v2_root_steps_reference_child_entries(multi_entry_nxs, parse_v2):
@@ -589,6 +575,70 @@ def test_nexus_v2_root_steps_reference_child_entries(multi_entry_nxs, parse_v2):
         }
         for name in sorted(child_archives)
     ]
+
+
+def test_nexus_v2_visits_each_node_once(multi_entry_nxs, parse_v2, monkeypatch):
+    """The parse traverses each HDF5 path once, inside its own entry only."""
+    from collections import Counter
+
+    from pynxtools.nomad.parsers.parser_v2 import NomadVisitorV2
+
+    visits: Counter[str] = Counter()
+    outside: list[tuple[str, str]] = []
+
+    def _recording(hook):
+        def wrapper(self, hdf_path, hdf_node):
+            visits[hdf_path] += 1
+            target = self._target_entry_name
+            if target and hdf_path != target and not hdf_path.startswith(target + "/"):
+                outside.append((target, hdf_path))
+            return hook(self, hdf_path, hdf_node)
+
+        return wrapper
+
+    monkeypatch.setattr(NomadVisitorV2, "on_group", _recording(NomadVisitorV2.on_group))
+    monkeypatch.setattr(NomadVisitorV2, "on_field", _recording(NomadVisitorV2.on_field))
+    parse_v2(multi_entry_nxs)
+
+    assert outside == []
+    assert visits and max(visits.values()) == 1
+    assert "entry_b/sample_link" in visits
+
+
+def test_nexus_v2_skips_soft_links_below_collection(tmp_path, parse_v2):
+    """Soft links below an NXcollection are not parsed; other content is."""
+    path = tmp_path / "collection_links.nxs"
+    with h5py.File(path, "w") as f:
+        f.attrs["NX_class"] = "NXroot"
+        for name in ("entry_a", "entry_b"):
+            entry = f.create_group(name)
+            entry.attrs["NX_class"] = "NXentry"
+            entry.create_dataset("title", data=f"title {name}")
+        data = f["entry_a"].create_group("data")
+        data.attrs["NX_class"] = "NXdata"
+        data.attrs["signal"] = "z_real"
+        data.create_dataset("z_real", data=np.arange(5.0))
+        sample = f["entry_a"].create_group("sample")
+        sample.attrs["NX_class"] = "NXsample"
+        sample.create_dataset("name", data="sample A")
+
+        collection = f["entry_b"].create_group("measurements")
+        collection.attrs["NX_class"] = "NXcollection"
+        collection["entry_a"] = h5py.SoftLink("/entry_a/data")
+        nested = collection.create_group("nested")
+        nested.attrs["NX_class"] = "NXcollection"
+        nested["entry_a"] = h5py.SoftLink("/entry_a/data")
+        f["entry_b"]["sample"] = h5py.SoftLink("/entry_a/sample")
+
+    _archive, child_archives = parse_v2(path)
+    path_map = json.loads(child_archives["entry_b"].data.m_nx_data_path)
+    hdf_paths = set(path_map.values())
+
+    # The collections are kept; their soft links and everything below are not.
+    assert {"measurements", "measurements/nested"} <= hdf_paths
+    assert not any("entry_a" in hdf_path for hdf_path in hdf_paths)
+    # A soft link outside a collection is followed.
+    assert "sample/name" in hdf_paths
 
 
 # ---------------------------------------------------------------------------

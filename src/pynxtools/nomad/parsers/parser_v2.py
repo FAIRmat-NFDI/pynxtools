@@ -17,6 +17,7 @@ Key differences from parser_v1:
 - No get_nxdl_doc() calls; no _rename_nx_for_nomad() calls
 - No __field/__group suffixes in quantity names
 - m_nx_data_path stored as a JSON dict directly on archive.data (the Entry instance)
+- Soft links inside an NXcollection are ignored
 """
 
 from __future__ import annotations
@@ -303,59 +304,43 @@ def _get_nx_class(hdf_node: h5py.Group) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Pre-scan visitor (stateless helper)
+# NXentry scan
 # ---------------------------------------------------------------------------
 
 
-class _PrescanVisitor(NexusVisitor):
-    """Lightweight prescan visitor that collects NXentry names and definitions.
+def _scan_entries(h5file: h5py.File) -> dict[str, str | None]:
+    """Return ``{entry_name: definition}`` for the top-level NXentry groups.
 
-    Does NOT create any archive sections — only reads definition fields from
-    every NXentry group encountered at HDF5 root level.  Created once per file
-    by NexusParserV2 before individual NomadVisitorV2 instances are dispatched.
+    Only the direct children of the file root are read.  The cost is thus
+    independent of the size of the entries.  Soft and external links are skipped,
+    and a group that is hard-linked under several names is reported once,
+    under the first name in iteration order.  The definition is ``None`` when
+    the entry has no readable, non-empty ``definition`` field.
     """
+    entry_definitions: dict[str, str | None] = {}
+    seen: set[h5py.h5g.GroupID] = set()
+    for name in h5file:
+        if not isinstance(h5file.get(name, getlink=True), h5py.HardLink):
+            continue
+        node = h5file[name]
+        if not isinstance(node, h5py.Group) or node.id in seen:
+            continue
+        seen.add(node.id)
+        if _get_nx_class(node) != "NXentry":
+            continue
 
-    def __init__(self) -> None:
-        # {entry_hdf_name: application_definition_string or None}
-        self.entry_definitions: dict[str, str | None] = {}
-
-    def on_prescan_group(self, hdf_path: str, hdf_node: h5py.Group) -> None:
-        nx_class = _get_nx_class(hdf_node)
-
-        if nx_class != "NXentry":
-            return
-
-        # Only top-level NXentry groups (hdf_path has no "/" in it)
-        if "/" in hdf_path:
-            return
-
-        defn: str | None = None
-        defn_ds = hdf_node.get("definition")
-        if defn_ds is not None and isinstance(defn_ds, h5py.Dataset):
+        definition: str | None = None
+        definition_ds = node.get("definition")
+        if isinstance(definition_ds, h5py.Dataset):
             try:
-                val = defn_ds[()]
-                defn = val.decode() if isinstance(val, bytes) else str(val)
-                defn = defn.strip() or None
+                value = definition_ds[()]
+                definition = (
+                    value.decode() if isinstance(value, bytes) else str(value)
+                ).strip() or None
             except Exception:
                 pass
-
-        self.entry_definitions[hdf_path] = defn
-
-    # No-op implementations of abstract NexusVisitor methods — prescan only
-    # needs on_prescan_group; the full traversal is not triggered for _PrescanVisitor.
-    def on_group(self, hdf_path: str, hdf_node: h5py.Group) -> None:
-        pass
-
-    def on_field(self, hdf_path: str, hdf_node: h5py.Dataset) -> None:
-        pass
-
-    def on_attribute(
-        self, hdf_path: str, attr_name: str, attr_value: Any, parent: Any
-    ) -> None:
-        pass
-
-    def on_complete(self, root: h5py.File) -> None:
-        pass
+        entry_definitions[name] = definition
+    return entry_definitions
 
 
 # ---------------------------------------------------------------------------
@@ -368,10 +353,11 @@ class NomadVisitorV2(NexusVisitor):
 
     One instance of this visitor handles exactly ONE NXentry group.
     ``NexusParserV2`` creates a separate ``NomadVisitorV2`` per NXentry and
-    runs ``NexusFileHandler.process(visitor)`` for each one.
+    runs ``NexusFileHandler.process(visitor, start_path=entry_name)`` for each
+    one, so only that entry's subtree is traversed.
 
-    Nodes that are not under the ``target_entry_name`` subtree are silently
-    skipped.
+    Nodes outside the ``target_entry_name`` subtree are skipped.  The visitor
+    therefore also works on a whole-file traversal.
 
     ``archive.data`` is set to the application class (e.g. ``Arpes``) or the
     generic ``Entry`` fallback when the NXentry group is first encountered.
@@ -390,13 +376,17 @@ class NomadVisitorV2(NexusVisitor):
         entry_definition: str | None,
         nxs_fname: str,
         logger: Any,
+        resolver: NexusSchemaResolver | None = None,
     ) -> None:
         self._archive = archive
         self._target_entry_name = target_entry_name
         self._entry_definition = entry_definition  # e.g. "NXarpes"
         self._nxs_fname = nxs_fname
         self._logger = logger
-        self._resolver = NexusSchemaResolver()
+        # A resolver shared across the entries of one file builds each
+        # application definition tree only once.
+        self._resolver = resolver or NexusSchemaResolver()
+        self._appdef = self._schema_appdef(target_entry_name, entry_definition)
 
         # hdf_path → MSection (groups only, under the target entry)
         self._sections: dict[str, MSection] = {}
@@ -404,15 +394,19 @@ class NomadVisitorV2(NexusVisitor):
         self._path_map: dict[str, str] = {}
         # hdf parent_path → (hdf_field_name, nxdl_concept_name), for on_attribute
         self._current_field_concept: dict[str, tuple[str, str]] = {}
+        # (HDF5 file number, group path) -> raw (signal, axes) of the group
+        # that holds a field. Each group is read only once.
+        self._signal_axes: dict[tuple[int, str], tuple[Any, Any]] = {}
+        # HDF5 paths of NXcollection groups under the target entry.
+        self._collection_paths: set[str] = set()
+        # The file that holds the target entry; set when the entry group is visited.
+        self._h5file: h5py.File | None = None
 
         self.sample_class_refs: dict[str, list[MSection]] = {
             "NXsample": [],
             "NXsubstance": [],
             "NXsample_component": [],
         }
-
-    # kept for test compatibility with the prescan API
-    _entry_definitions: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Main traversal
@@ -440,6 +434,7 @@ class NomadVisitorV2(NexusVisitor):
             # Top-level HDF5 group
             if group_name != self._target_entry_name:
                 return  # Not our entry
+            self._h5file = hdf_node.file
             section = self._create_entry_section()
         else:
             if not hdf_path.startswith(self._target_entry_name + "/"):
@@ -447,7 +442,11 @@ class NomadVisitorV2(NexusVisitor):
             parent_section = self._sections.get(parent_path)
             if parent_section is None:
                 return
+            if self._is_soft_link_below_collection(parent_path, group_name):
+                return
             nx_class = _get_nx_class(hdf_node)
+            if nx_class == "NXcollection":
+                self._collection_paths.add(hdf_path)
             section = self._resolve_or_create_group(
                 hdf_path, group_name, nx_class, parent_section
             )
@@ -478,9 +477,13 @@ class NomadVisitorV2(NexusVisitor):
         current = self._sections.get(parent_path)
         if current is None:
             return
+        if self._is_soft_link_below_collection(parent_path, field_name):
+            return
 
-        hint = _nxdata_hint(hdf_node, field_name)
-        nexus_node = self._resolver.node_for(hdf_path, hdf_node, hint=hint)
+        hint = self._field_hint(hdf_node, field_name)
+        nexus_node = self._resolver.node_for(
+            hdf_path, hdf_node, hint=hint, appdef=self._appdef
+        )
 
         qty = self._find_quantity(current, field_name, nexus_node)
         if qty is None:
@@ -518,7 +521,9 @@ class NomadVisitorV2(NexusVisitor):
             current = self._sections.get(hdf_path)
             if current is None:
                 return
-            attr_node = self._resolver.attr_node_for(hdf_path, attr_name, parent)
+            attr_node = self._resolver.attr_node_for(
+                hdf_path, attr_name, parent, appdef=self._appdef
+            )
             concept_name = attr_node.name if attr_node is not None else attr_name
             idx = _SectionIndex.for_cls(type(current))
             qty = idx.attr_map.get(concept_name) or idx.attr_map.get(attr_name)
@@ -536,7 +541,9 @@ class NomadVisitorV2(NexusVisitor):
             if field_info is None:
                 return
             _hdf_field_name, field_concept_name = field_info
-            attr_node = self._resolver.attr_node_for(hdf_path, attr_name, parent)
+            attr_node = self._resolver.attr_node_for(
+                hdf_path, attr_name, parent, appdef=self._appdef
+            )
             attr_concept_name = attr_node.name if attr_node is not None else attr_name
             lookup_key = f"{field_concept_name}__{attr_concept_name}"
             idx = _SectionIndex.for_cls(type(current))
@@ -546,6 +553,24 @@ class NomadVisitorV2(NexusVisitor):
             return
 
         self._populate_attribute(qty, attr_name, attr_value, current)
+
+    def _is_soft_link_below_collection(self, parent_path: str, name: str) -> bool:
+        """Return True if ``parent_path/name`` is a soft link below an NXcollection.
+
+        Such links and everything below them are not parsed.  NeXus does not
+        validate NXcollection content, so there is no schema to map it to.  Its
+        soft links often point into other NXentry groups.  Parsing them would
+        copy the content of those entries into this entry.
+        """
+        if self._h5file is None or not any(
+            parent_path == path or parent_path.startswith(path + "/")
+            for path in self._collection_paths
+        ):
+            return False
+        parent = self._h5file.get(parent_path)
+        if not isinstance(parent, h5py.Group):
+            return False
+        return isinstance(parent.get(name, getlink=True), h5py.SoftLink)
 
     def on_complete(self, root: h5py.File) -> None:
         """Store the HDF5→archive path map on archive.data after traversal."""
@@ -562,6 +587,47 @@ class NomadVisitorV2(NexusVisitor):
     # ------------------------------------------------------------------
     # Section creation helpers
     # ------------------------------------------------------------------
+
+    def _schema_appdef(
+        self, target_entry_name: str, entry_definition: str | None
+    ) -> str | None:
+        """Return the application definition the entry's nodes resolve against.
+
+        An NXentry without a ``definition`` field resolves against NXroot, the
+        same fallback as ``NexusSchemaResolver.appdef_for``.  A definition with
+        no NXDL file also falls back to NXroot, with one warning, so the entry
+        is still parsed against the NeXus base classes.  The root visitor
+        (empty *target_entry_name*) has no application definition.
+        """
+        if not target_entry_name:
+            return None
+        if not entry_definition:
+            return "NXroot"
+        if self._resolver.tree_for(entry_definition) is None:
+            self._logger.warning(
+                "application definition not found, parsing the entry "
+                "against the NeXus base classes",
+                target_name=target_entry_name,
+                definition=entry_definition,
+            )
+            return "NXroot"
+        return entry_definition
+
+    def _field_hint(self, hdf_node: h5py.Dataset, field_name: str) -> Any:
+        """Return the NXdata signal/axis hint for a field.
+
+        The group is the parent of the field's HDF5 object, which is the link
+        target for a soft-linked field.
+        """
+        try:
+            group_path = hdf_node.name.rsplit("/", 1)[0] or "/"
+            key = (hdf_node.id.fileno, group_path)
+            if key not in self._signal_axes:
+                self._signal_axes[key] = _read_signal_axes(hdf_node.file[group_path])
+            signal, axes_raw = self._signal_axes[key]
+        except Exception:
+            return None
+        return _nxdata_hint(signal, axes_raw, field_name)
 
     def _create_entry_section(self) -> MSection | None:
         """Create the Entry or application class and set as archive.data."""
@@ -1028,16 +1094,18 @@ def _get_base_cls(nx_class: str) -> type | None:
     return _BASE_CLS_BY_NX.get(nx_class)
 
 
-def _nxdata_hint(hdf_node: h5py.Dataset, field_name: str) -> Any:
-    """Detect NXdata signal/axis hint for a field."""
+def _read_signal_axes(group: h5py.Group) -> tuple[Any, Any]:
+    """Return the raw ``signal`` and ``axes`` attributes of an NXdata group."""
+    return group.attrs.get("signal", b""), group.attrs.get("axes", None)
+
+
+def _nxdata_hint(signal: Any, axes_raw: Any, field_name: str) -> Any:
+    """Detect the NXdata signal/axis hint for a field from its group's attributes."""
     try:
-        parent = hdf_node.parent
-        signal = parent.attrs.get("signal", b"")
         if isinstance(signal, bytes):
             signal = signal.decode()
         if signal == field_name:
             return "signal"
-        axes_raw = parent.attrs.get("axes", None)
         if axes_raw is not None:
             if isinstance(axes_raw, bytes):
                 axes_raw = axes_raw.decode()
@@ -1079,6 +1147,13 @@ class NexusParserV2(MatchingParser):
     """NOMAD parser for NeXus files using generated Python Metainfo.
 
     Creates one NOMAD entry for the file and one for each NXentry in it.
+
+    Multi-NXentry files use NOMAD's child-archive mechanism: the NOMAD entry
+    created for the file is the parent; it is populated with only
+    the NXroot attributes (file_name, creator, NeXus_version, ...).
+    The `is_mainfile`` method returns the NXentry names as keys for the child
+    entries; ``parse`` populates each one using a separate visitor that traverses
+    only the NXentry itself.
     """
 
     creates_children = True
@@ -1096,9 +1171,8 @@ class NexusParserV2(MatchingParser):
             return False
 
         try:
-            prescan = _PrescanVisitor()
-            NexusFileHandler(filename).prescan(prescan)
-            entry_names = sorted(prescan.entry_definitions.keys())
+            with h5py.File(filename, "r") as h5file:
+                entry_names = sorted(_scan_entries(h5file))
         except Exception:
             return True
 
@@ -1117,10 +1191,26 @@ class NexusParserV2(MatchingParser):
         logger = logger or get_logger(__name__)
         nxs_fname = "/".join(mainfile.split("/")[6:]) or mainfile
 
-        # Pre-scan to collect entry definitions
-        prescan = _PrescanVisitor()
-        NexusFileHandler(mainfile).prescan(prescan)
-        entry_names = sorted(prescan.entry_definitions.keys())
+        with h5py.File(mainfile, "r") as h5file:
+            self._parse_entries(
+                h5file, nxs_fname, archive, logger, child_archives or {}
+            )
+
+    def _parse_entries(
+        self,
+        h5file: h5py.File,
+        nxs_fname: str,
+        archive: EntryArchive,
+        logger: Any,
+        child_archives: dict[str, EntryArchive],
+    ) -> None:
+        """Fill one archive for each NXentry, and one for the file (Root).
+
+        Each visitor reads only its own NXentry, so a file with twice as many
+        entries takes twice as long.
+        """
+        entry_definitions = _scan_entries(h5file)
+        entry_names = sorted(entry_definitions)
 
         if not entry_names:
             logger.warning("no NXentry groups found", mainfile=nxs_fname)
@@ -1130,7 +1220,6 @@ class NexusParserV2(MatchingParser):
             return
 
         # Build entry_name → archive mapping
-        child_archives = child_archives or {}
         entry_archive_map: dict[str, EntryArchive] = {}
         for name in entry_names:
             if name in child_archives:
@@ -1141,24 +1230,27 @@ class NexusParserV2(MatchingParser):
                     target_name=name,
                 )
 
-        handler = NexusFileHandler(mainfile)
+        handler = NexusFileHandler(h5file, is_open=True)
+        resolver = NexusSchemaResolver()
         all_sample_refs: dict[str, list[MSection]] = {
             "NXsample": [],
             "NXsubstance": [],
             "NXsample_component": [],
         }
 
-        # One visitor per entry; traverse the full file for each
+        # One visitor per entry, each traversing only its own entry subtree
         for entry_name, entry_archive in entry_archive_map.items():
-            defn = prescan.entry_definitions.get(entry_name)
+            defn = entry_definitions.get(entry_name)
+            resolver.clear_node_cache()
             visitor = NomadVisitorV2(
                 archive=entry_archive,
                 target_entry_name=entry_name,
                 entry_definition=defn,
                 nxs_fname=nxs_fname,
                 logger=logger,
+                resolver=resolver,
             )
-            handler.process(visitor)
+            handler.process(visitor, start_path=entry_name)
 
             for cls_name, refs in visitor.sample_class_refs.items():
                 all_sample_refs[cls_name].extend(refs)
@@ -1170,7 +1262,7 @@ class NexusParserV2(MatchingParser):
                 entry_archive, visitor.sample_class_refs, logger
             )
 
-        # Fill the entry for the file itself
+        # Fill the entry for the file itself. Only the NXroot attributes are needed.
         root_visitor = NomadVisitorV2(
             archive=archive,
             target_entry_name="",
@@ -1178,11 +1270,11 @@ class NexusParserV2(MatchingParser):
             nxs_fname=nxs_fname,
             logger=logger,
         )
-        handler.process(root_visitor)
+        handler.process(root_visitor, recursive=False)
         self._create_root_entry(
             archive,
             entry_names,
-            prescan.entry_definitions,
+            entry_definitions,
             nxs_fname,
         )
         # Chemical formula normalization across all NXentry archives
