@@ -175,6 +175,7 @@ fqns
 fxcef
 gcpl
 genfromtxt
+getfixturevalue
 getlink
 getroottree
 gitmodules

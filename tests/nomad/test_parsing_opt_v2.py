@@ -32,9 +32,6 @@ except ImportError:
     pytest.skip("nomad not installed", allow_module_level=True)
 
 
-from pynxtools.nomad.parsers.parser_v2 import NexusParserV2
-
-
 @pytest.mark.parametrize(
     "storage_layout, data_type",
     [
@@ -85,7 +82,9 @@ from pynxtools.nomad.parsers.parser_v2 import NexusParserV2
         ## pytest.param("contiguous", "complex128", id="contiguous-complex128"),
     ],
 )
-def test_parse_file_array_statistics(storage_layout, data_type, tmp_path):
+def test_parse_file_array_statistics(
+    storage_layout, data_type, tmp_path, parse_v2_entry
+):
     """Test validation of a NeXus/HDF5 with the same content but different storage layout."""
     file_path = tmp_path / f"{storage_layout}.{data_type}.nxs"
     prng = np.random.default_rng(seed=42)  # deterministic seeding
@@ -164,8 +163,7 @@ def test_parse_file_array_statistics(storage_layout, data_type, tmp_path):
 
     assert os.path.isfile(file_path)
 
-    archive = EntryArchive()
-    NexusParserV2().parse(str(file_path), archive, get_logger(__name__))
+    archive = parse_v2_entry(file_path)
 
     # Structural parity with v1: the NXdata group is reachable at the expected
     # path with clean (non-suffixed) names.

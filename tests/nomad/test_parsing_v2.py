@@ -7,8 +7,8 @@
 """
 Acceptance gate tests for NexusParserV2
 
-Architecture: archive.data = Arpes/Entry() directly (no Root wrapper).
-One NomadVisitorV2 per NXentry group; multi-NXentry files produce multiple archives.
+A NeXus file gets one archive for the file (Root) and one for each NXentry
+(Entry, or a technique such as Arpes).
 """
 
 import json
@@ -17,6 +17,7 @@ import os
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -29,14 +30,14 @@ try:
     from nomad.datamodel.data import EntryData
     from nomad.datamodel.metainfo.basesections import Experiment, Measurement
     from nomad.units import ureg
-    from nomad.utils import get_logger
+    from nomad.utils import generate_entry_id, get_logger
 except ImportError:
     pytest.skip("nomad not installed", allow_module_level=True)
 
 from pynxtools.nomad.metainfo.base_classes.entry import Entry
 from pynxtools.nomad.metainfo.base_classes.object import Object
 from pynxtools.nomad.metainfo.base_classes.root import Root
-from pynxtools.nomad.parsers.parser_v2 import NexusParserV2
+from pynxtools.nomad.parsers import nexus_parser_v2
 
 DATA_DIR = Path(__file__).parents[2] / "src" / "pynxtools" / "data"
 TEST_DATA_DIR = Path(__file__).parents[1] / "data" / "nomad"
@@ -49,12 +50,16 @@ LAUETOF_FILE = str(TEST_DATA_DIR / "NXlauetof.hdf5")
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def arpes_file() -> str:
+    """Return the path of the ARPES example file."""
+    return ARPES_FILE
+
+
 @pytest.fixture(scope="module")
-def arpes_archive():
-    """Parse the ARPES example file and return the EntryArchive."""
-    archive = EntryArchive()
-    NexusParserV2().parse(ARPES_FILE, archive, get_logger(__name__))
-    return archive
+def arpes_archive(parse_v2_entry):
+    """Parse the ARPES example file and return the archive of its NXentry."""
+    return parse_v2_entry(ARPES_FILE)
 
 
 def extend_nexus_file(key_to_data: Mapping[str, Any], filename: Path):
@@ -202,11 +207,10 @@ def test_arpes_metadata(arpes_archive):
         pytest.param(LAUETOF_FILE, "lauetof file not found", id="lauetof"),
     ],
 )
-def test_parse_valid_files(file_path, reason):
+def test_parse_valid_files(file_path, reason, parse_v2_entry):
     pytest.skip(reason) if not Path(file_path).exists() else None
 
-    archive = EntryArchive()
-    NexusParserV2().parse(file_path, archive, get_logger(__name__))
+    archive = parse_v2_entry(file_path)
 
     assert archive.data is not None
 
@@ -291,10 +295,14 @@ def test_parse_valid_files(file_path, reason):
     ],
 )
 def test_sample_normalizer(
-    data_to_add: dict[str, Any], results: dict[str, Any], tmp_path, caplog, request
+    data_to_add: dict[str, Any],
+    results: dict[str, Any],
+    tmp_path,
+    caplog,
+    request,
+    parse_v2_entry,
 ):
     """Test chemical formula normalization and UTF-8 decoding."""
-    archive = EntryArchive()
 
     example_data = Path.cwd() / Path("src/pynxtools/data/201805_WSe2_arpes.nxs")
 
@@ -306,7 +314,7 @@ def test_sample_normalizer(
     structlog.configure(
         wrapper_class=structlog.make_filtering_bound_logger(logging.INFO)
     )
-    NexusParserV2().parse(str(nxs_file), archive, get_logger(__name__))
+    archive = parse_v2_entry(nxs_file)
 
     # Dynamically evaluate each expected path and compare
     failures = []
@@ -327,10 +335,8 @@ def test_sample_normalizer(
 # ---------------------------------------------------------------------------
 
 
-def test_nexus_string_decode_to_utf8(tmp_path):
+def test_nexus_string_decode_to_utf8(tmp_path, parse_v2_entry):
     """Test that Nexus string fields are decoded to UTF-8 correctly."""
-    archive = EntryArchive()
-
     modified_file = Path(tmp_path) / ("nexus_string_to_utf8_.nxs")
     shutil.copy(ARPES_FILE, modified_file)
 
@@ -338,8 +344,7 @@ def test_nexus_string_decode_to_utf8(tmp_path):
         "/ENTRY[entry]/USER[user]/name": ["Any name", "name González (HU)", "straße"]
     }
     extend_nexus_file(data_to_add, modified_file)
-    NexusParserV2().parse(str(modified_file), archive, get_logger(__name__))
-    obj = archive.data
+    obj = parse_v2_entry(modified_file).data
     assert obj.users[0].name == "['Any name', 'name González (HU)', 'straße']"
 
 
@@ -368,18 +373,16 @@ def test_base_classes(cls, expected_bases):
 
 # This is good to have now, but will be useless when the v2 parser is the default
 # TODO: remove this one the original NexusParser goes away
-def test_nexus_v2_parity_structural():
+def test_nexus_v2_parity_structural(parse_v2_entry):
     """V2 produces same definition field value as v1."""
     from nomad.datamodel import EntryArchive
     from nomad.utils import get_logger
 
     from pynxtools.nomad.parsers.parser import NexusParser
-    from pynxtools.nomad.parsers.parser_v2 import NexusParserV2
 
     v1 = EntryArchive()
-    v2 = EntryArchive()
     NexusParser().parse(ARPES_FILE, v1, get_logger(__name__))
-    NexusParserV2().parse(ARPES_FILE, v2, get_logger(__name__))
+    v2 = parse_v2_entry(ARPES_FILE)
 
     # v1: archive.data.ENTRY[0].definition__field
     # v2: archive.data.definition (Entry is directly archive.data)
@@ -406,26 +409,19 @@ def test_nexus_v2_prescan_detects_definition():
 
 
 # ---------------------------------------------------------------------------
-# Root (Experiment) entry
+# Entry for the file (Root)
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
-def arpes_root_archive():
-    """Parse the ARPES file with a "root" child archive and return it."""
-    archive = EntryArchive()
-    root_archive = EntryArchive()
-    NexusParserV2().parse(
-        ARPES_FILE,
-        archive,
-        get_logger(__name__),
-        child_archives={"root": root_archive},
-    )
-    return root_archive
+def arpes_root_archive(parse_v2):
+    """Parse the ARPES file and return the archive of the file."""
+    archive, _child_archives = parse_v2(ARPES_FILE)
+    return archive
 
 
 def test_nexus_v2_root_archive_data_is_root(arpes_root_archive):
-    """The "root" child archive must hold a Root instance grouping all NXentries."""
+    """The archive of the file is a Root that lists all NXentries."""
     from pynxtools.nomad.metainfo.base_classes.root import Root
 
     assert isinstance(arpes_root_archive.data, Root)
@@ -435,6 +431,7 @@ def test_nexus_v2_root_archive_data_is_root(arpes_root_archive):
 def test_nexus_v2_root_archive_metadata(arpes_root_archive):
     """Root archive metadata must use the file-grouping naming convention."""
     assert arpes_root_archive.metadata.entry_name == "201805_WSe2_arpes (NeXus file)"
+    assert arpes_root_archive.metadata.entry_type == "NeXus file"
     assert arpes_root_archive.results.eln.methods == ["Arpes"]
 
 
@@ -470,7 +467,7 @@ def _write_bare_nxentry_with_instrument(path: Path) -> None:
         sample["name"] = "test sample"
 
 
-def test_nexus_v2_entry_fallback_no_definition(tmp_path):
+def test_nexus_v2_entry_fallback_no_definition(tmp_path, parse_v2_entry):
     """An NXentry without a ``definition`` field falls back to the generic ``Entry``
     class, with nested groups resolved by their own ``NX_class`` against the
     generated base-class package rather than by any application definition."""
@@ -481,8 +478,7 @@ def test_nexus_v2_entry_fallback_no_definition(tmp_path):
     nxs_file = tmp_path / "bare_entry.nxs"
     _write_bare_nxentry_with_instrument(nxs_file)
 
-    archive = EntryArchive()
-    NexusParserV2().parse(str(nxs_file), archive, get_logger(__name__))
+    archive = parse_v2_entry(nxs_file)
 
     assert type(archive.data) is Entry
 
@@ -499,7 +495,7 @@ def test_nexus_v2_entry_fallback_no_definition(tmp_path):
     assert len(archive.data.samples) == 1
 
 
-def test_nexus_v2_entry_fallback_normalize_does_not_crash(tmp_path):
+def test_nexus_v2_entry_fallback_normalize_does_not_crash(tmp_path, parse_v2_entry):
     """Entry.normalize() must not call basesections v1 Measurement.normalize():
     that method assumes `samples` holds CompositeSystemReference entries with a
     `.reference` quantity, but Entry.samples embeds NeXus sample data directly
@@ -509,12 +505,90 @@ def test_nexus_v2_entry_fallback_normalize_does_not_crash(tmp_path):
     nxs_file = tmp_path / "bare_entry_with_sample.nxs"
     _write_bare_nxentry_with_instrument(nxs_file)
 
-    archive = EntryArchive()
-    NexusParserV2().parse(str(nxs_file), archive, get_logger(__name__))
+    archive = parse_v2_entry(nxs_file)
 
     archive.data.normalize(archive, get_logger(__name__))
 
     assert "Entry" in archive.results.eln.sections
+
+
+# ---------------------------------------------------------------------------
+# Files with several NXentry groups
+# ---------------------------------------------------------------------------
+
+#: Entry name -> (title, definition) of the entries in ``multi_entry_nxs``.
+MULTI_ENTRIES = {
+    "entry_a": ("title A", "NXarpes"),
+    "entry_b": ("title B", "NXarpes"),
+    "entry_c": ("title C", None),
+}
+
+
+@pytest.fixture
+def multi_entry_nxs(tmp_path) -> Path:
+    """Return a NeXus file with several NXentry groups."""
+    path = tmp_path / "multi_entry.nxs"
+    with h5py.File(path, "w") as f:
+        f.attrs["NX_class"] = "NXroot"
+        f.attrs["file_name"] = "multi_entry.nxs"
+        for name, (title, definition) in MULTI_ENTRIES.items():
+            entry = f.create_group(name)
+            entry.attrs["NX_class"] = "NXentry"
+            entry["title"] = title
+            if definition is not None:
+                entry["definition"] = definition
+    return path
+
+
+@pytest.mark.parametrize(
+    "file_fixture, expected",
+    [
+        pytest.param("multi_entry_nxs", sorted(MULTI_ENTRIES), id="multiple"),
+        pytest.param("arpes_file", ["entry"], id="single"),
+    ],
+)
+def test_nexus_v2_is_mainfile_returns_entry_names(file_fixture, expected, request):
+    """NOMAD is asked to create an entry for every NXentry."""
+    path = request.getfixturevalue(file_fixture)
+    buffer = Path(path).read_bytes()[:1024]
+    parser = nexus_parser_v2.load()
+    assert parser.is_mainfile(str(path), "application/x-hdf5", buffer, "") == expected
+
+
+def test_nexus_v2_multi_entry_file(multi_entry_nxs, parse_v2):
+    """The file and each NXentry get their own archive with their own data."""
+    archive, child_archives = parse_v2(multi_entry_nxs)
+
+    assert isinstance(archive.data, Root)
+    assert archive.data.file_name == "multi_entry.nxs"
+    assert archive.data.m_entry_paths == sorted(MULTI_ENTRIES)
+    assert archive.results.eln.methods == ["Arpes"]
+
+    assert sorted(child_archives) == sorted(MULTI_ENTRIES)
+    for name, (title, definition) in MULTI_ENTRIES.items():
+        data = child_archives[name].data
+        assert data.title == title
+        assert type(data).__name__ == ("Arpes" if definition else "Entry")
+        assert child_archives[name].metadata.entry_name == f"multi_entry - {name}"
+
+
+def test_nexus_v2_root_steps_reference_child_entries(multi_entry_nxs, parse_v2):
+    """The entry of the file links to the entry of each NXentry."""
+    archive, child_archives = parse_v2(multi_entry_nxs)
+    archive.metadata.mainfile = "multi_entry.nxs"
+    archive.m_context = SimpleNamespace(upload_id="test_upload")
+
+    archive.data.normalize(archive, get_logger(__name__))
+
+    steps = [step.m_to_dict() for step in archive.data.steps]
+    assert steps == [
+        {
+            "name": name,
+            "activity": "../upload/archive/"
+            f"{generate_entry_id('test_upload', 'multi_entry.nxs', name)}#data",
+        }
+        for name in sorted(child_archives)
+    ]
 
 
 # ---------------------------------------------------------------------------
