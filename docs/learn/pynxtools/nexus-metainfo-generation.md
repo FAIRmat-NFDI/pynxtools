@@ -707,6 +707,8 @@ pkg_apm = apm.load()
 print(len(pkg_apm.section_definitions), "APM sections")
 ```
 
+Loading one technique can also load others. If its application definitions build on definitions from another technique, that whole technique package is loaded too. For example, enabling `spm` also loads `scan`, because `NXspm` extends `NXsensor_scan`.
+
 `load_all_packages()` builds every technique's package at once (used by the `nexus_applications` entry point and by standalone scripts/tests that haven't gone through NOMAD's own plugin loading).
 
 During package assembly, `__init_metainfo__()` resolves all `SubSection.section_def` string fully qualified names (FQNs) into live class references.
