@@ -258,6 +258,38 @@ class TestNodeFor:
         assert "ENTRY" in resolver._node_cache
         assert "ENTRY/NXODD_name" in resolver._node_cache
 
+    def test_appdef_argument_overrides_entry_definition(self, nxtest_h5):
+        """A given appdef is used instead of the entry's ``definition`` field."""
+        path = "ENTRY/NXODD_name/float_value"
+        resolver = NexusSchemaResolver()
+        assert resolver.node_for(path, nxtest_h5[path], appdef="NXdoesnotexist") is None
+        assert resolver.node_for(path, nxtest_h5[path], appdef="NXtest") is not None
+
+    def test_appdef_argument_skips_ancestor_lookup(self, nxtest_h5, monkeypatch):
+        """With an appdef given, the NXentry ancestor is not searched."""
+
+        def _fail(_hdf_node):
+            raise AssertionError("appdef_for must not be called")
+
+        monkeypatch.setattr(NexusSchemaResolver, "appdef_for", staticmethod(_fail))
+        path = "ENTRY/NXODD_name/float_value"
+        node = NexusSchemaResolver().node_for(path, nxtest_h5[path], appdef="NXtest")
+        assert node is not None
+        assert node.name == "float_value"
+
+    def test_clear_node_cache_keeps_trees(self, nxtest_h5):
+        """clear_node_cache drops path lookups but reuses the appdef tree."""
+        path = "ENTRY/NXODD_name/float_value"
+        resolver = NexusSchemaResolver()
+        resolver.node_for(path, nxtest_h5[path])
+        tree = resolver.tree_for("NXtest")
+
+        resolver.clear_node_cache()
+
+        assert resolver._node_cache == {}
+        assert resolver.tree_for("NXtest") is tree
+        assert resolver.node_for(path, nxtest_h5[path]) is not None
+
 
 # ---------------------------------------------------------------------------
 # NexusSchemaResolver.attr_node_for

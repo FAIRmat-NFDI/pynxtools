@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import h5py
+import numpy as np
 import pytest
 import structlog
 
@@ -396,13 +397,11 @@ def test_nexus_v2_parity_structural():
 
 
 def test_nexus_v2_prescan_detects_definition():
-    """Pre-scan must detect the NXarpes definition in the ARPES file."""
-    from pynxtools.nexus.handler import NexusFileHandler
-    from pynxtools.nomad.parsers.parser_v2 import _PrescanVisitor
+    """The entry scan must detect the NXarpes definition in the ARPES file."""
+    from pynxtools.nomad.parsers.parser_v2 import _scan_entries
 
-    prescan = _PrescanVisitor()
-    NexusFileHandler(ARPES_FILE).prescan(prescan)
-    assert prescan.entry_definitions == {"entry": "NXarpes"}
+    with h5py.File(ARPES_FILE, "r") as h5file:
+        assert _scan_entries(h5file) == {"entry": "NXarpes"}
 
 
 # ---------------------------------------------------------------------------
@@ -653,3 +652,106 @@ def test_nexus_applications_entry_point_exposes_entry_data_sections():
         and issubclass(sec_def.section_cls, EntryData)
     ]
     assert entry_data_classes
+
+
+# ---------------------------------------------------------------------------
+# Files with several NXentry groups
+# ---------------------------------------------------------------------------
+
+
+def _parse_multi_entry_v2(path, entry_names):
+    """Parse *path* with NexusParserV2 and return (main archive, child archives)."""
+    archive = EntryArchive()
+    child_archives = {name: EntryArchive() for name in sorted(entry_names)[1:]}
+    child_archives["root"] = EntryArchive()
+    NexusParserV2().parse(str(path), archive, get_logger(__name__), child_archives)
+    return archive, child_archives
+
+
+def test_nexus_v2_multi_entry_file(multi_entry_nxs, multi_entries):
+    """Each NXentry gets its own archive with only its own content."""
+    archive, child_archives = _parse_multi_entry_v2(multi_entry_nxs, multi_entries)
+    archives = {"entry_a": archive, **child_archives}
+
+    for name, (title, _definition) in multi_entries.items():
+        data = archives[name].data
+        assert data.__dict__["nx_name"] == name
+        assert data.title == title
+        assert archives[name].metadata.entry_name == f"multi_entry - {name}"
+    assert type(archives["entry_a"].data).__name__ == "Arpes"
+
+    # An unknown definition falls back to the generic Entry, resolved against
+    # the NeXus base classes, so variadic NXdata fields are still mapped.
+    fallback = archives["entry_c"].data
+    assert type(fallback) is Entry
+    assert "data" in fallback.data[0].DATA
+    assert {"angles", "energies", "delays"} <= set(fallback.data[0].AXISNAME)
+
+    root = child_archives["root"].data
+    assert isinstance(root, Root)
+    assert root.m_entry_paths == sorted(multi_entries)
+    assert root.file_name == "multi_entry.nxs"
+
+
+def test_nexus_v2_visits_each_node_once(multi_entry_nxs, multi_entries, monkeypatch):
+    """The parse traverses each HDF5 path once, inside its own entry only."""
+    from collections import Counter
+
+    from pynxtools.nomad.parsers.parser_v2 import NomadVisitorV2
+
+    visits: Counter[str] = Counter()
+    outside: list[tuple[str, str]] = []
+
+    def _recording(hook):
+        def wrapper(self, hdf_path, hdf_node):
+            visits[hdf_path] += 1
+            target = self._target_entry_name
+            if target and hdf_path != target and not hdf_path.startswith(target + "/"):
+                outside.append((target, hdf_path))
+            return hook(self, hdf_path, hdf_node)
+
+        return wrapper
+
+    monkeypatch.setattr(NomadVisitorV2, "on_group", _recording(NomadVisitorV2.on_group))
+    monkeypatch.setattr(NomadVisitorV2, "on_field", _recording(NomadVisitorV2.on_field))
+    _parse_multi_entry_v2(multi_entry_nxs, multi_entries)
+
+    assert outside == []
+    assert visits and max(visits.values()) == 1
+    assert "entry_b/sample_link" in visits
+
+
+def test_nexus_v2_skips_soft_links_below_collection(tmp_path):
+    """Soft links below an NXcollection are not parsed; other content is."""
+    path = tmp_path / "collection_links.nxs"
+    with h5py.File(path, "w") as f:
+        f.attrs["NX_class"] = "NXroot"
+        for name in ("entry_a", "entry_b"):
+            entry = f.create_group(name)
+            entry.attrs["NX_class"] = "NXentry"
+            entry.create_dataset("title", data=f"title {name}")
+        data = f["entry_a"].create_group("data")
+        data.attrs["NX_class"] = "NXdata"
+        data.attrs["signal"] = "z_real"
+        data.create_dataset("z_real", data=np.arange(5.0))
+        sample = f["entry_a"].create_group("sample")
+        sample.attrs["NX_class"] = "NXsample"
+        sample.create_dataset("name", data="sample A")
+
+        collection = f["entry_b"].create_group("measurements")
+        collection.attrs["NX_class"] = "NXcollection"
+        collection["entry_a"] = h5py.SoftLink("/entry_a/data")
+        nested = collection.create_group("nested")
+        nested.attrs["NX_class"] = "NXcollection"
+        nested["entry_a"] = h5py.SoftLink("/entry_a/data")
+        f["entry_b"]["sample"] = h5py.SoftLink("/entry_a/sample")
+
+    _archive, child_archives = _parse_multi_entry_v2(path, ["entry_a", "entry_b"])
+    path_map = json.loads(child_archives["entry_b"].data.m_nx_data_path)
+    hdf_paths = set(path_map.values())
+
+    # The collections are kept; their soft links and everything below are not.
+    assert {"measurements", "measurements/nested"} <= hdf_paths
+    assert not any("entry_a" in hdf_path for hdf_path in hdf_paths)
+    # A soft link outside a collection is followed.
+    assert "sample/name" in hdf_paths

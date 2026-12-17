@@ -85,6 +85,10 @@ You can find more details about this technicality here [Learn → pynxtools → 
 
 The key quantities indexed by the NeXus normalizer depend on the application definition: common entries include technique name (`definition`), sample identifiers, start time, and instrument names.
 
+### Soft links inside an NXcollection
+
+The v2 parser (`nexus_parser_v2`) ignores soft links inside an `NXcollection`. Some files use such a collection to list all measurements of a series, with a link to each one. If the parser followed these links, it would copy the data of every measurement into the entry that contains the list. You can still open the linked data in the H5Web viewer. Data stored directly in an `NXcollection` is read, and so are soft links anywhere else in the file.
+
 ---
 
 ## Metainfo: NeXus definitions as a NOMAD schema
