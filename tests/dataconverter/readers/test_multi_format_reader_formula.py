@@ -26,7 +26,17 @@ from pynxtools.units import ureg
 
 # The values a file parser could have read, for two entries.
 METADATA = {
-    "entry_1": {"power": 2, "rate": 1000, "text": "3", "voltage": 30000},
+    "entry_1": {
+        "power": 2,
+        "rate": 1000,
+        "text": "3",
+        "voltage": 30000,
+        "name": "laser",
+        "long_number": "9" * 5000,
+        "unit": "(" * 300 + "V" + ")" * 300,
+        "time": "2026",
+        "time_format": "%Y%Y",
+    },
     "entry_2": {"power": 6, "rate": 2000},
 }
 
@@ -260,6 +270,22 @@ def test_required_formula_removes_its_group():
         pytest.param("${@attrs:power} +", "is not valid", id="broken-formula"),
         pytest.param("__import__('os')", "Unknown function", id="not-allowed"),
         pytest.param("${@link:/entry/x} * 2", "@link cannot be used", id="link"),
+        pytest.param("${@attrs:name}", "is text, not a number", id="text"),
+        pytest.param(
+            "${@attrs:long_number} * 2",
+            "has too many digits",
+            id="number-with-too-many-digits",
+        ),
+        pytest.param(
+            "convert_units(${@attrs:voltage}, ${@attrs:unit}, 'V')",
+            "at most 100 characters",
+            id="unit-with-too-many-brackets",
+        ),
+        pytest.param(
+            "parse_datetime(${@attrs:time}, ${@attrs:time_format})",
+            "The calculation failed",
+            id="date-format-not-valid",
+        ),
     ],
 )
 def test_formula_that_fails_gives_a_warning(pynx_caplog, formula, message):

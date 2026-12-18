@@ -7,6 +7,7 @@
 """A unit registry for NeXus units"""
 
 import os
+import re
 from typing import Any, Optional
 
 from pint import UnitRegistry
@@ -16,6 +17,60 @@ try:
     from nomad.units import ureg
 except ImportError as exc:
     ureg = UnitRegistry(os.path.join(os.path.dirname(__file__), "default_en.txt"))
+
+
+#: The longest unit text, in characters. Real units are much shorter.
+MAX_UNIT_LENGTH = 100
+
+#: The largest exponent in a unit text, e.g. 3 in "m**3".
+MAX_UNIT_EXPONENT = 25
+
+#: The most brackets inside each other in a unit text, e.g. 1 in "kg/(m*s)".
+MAX_UNIT_BRACKETS = 5
+
+#: The characters a unit text can have: letters (also e.g. "µ" or "Å"),
+#: digits, spaces, "_", "*", "/", "^", brackets, ".", "+", "-", "%", "°", "'".
+UNIT_CHARACTERS = re.compile(r"[\w\s*/^().+\-%°']+")
+
+
+def check_unit(unit: str) -> None:
+    """
+    Check that a unit text is safe to give to pint.
+
+    A unit text can come from a data file. pint calculates the exponents in
+    a unit itself, so "m**(9**9**9)" would freeze the conversion, and too
+    many brackets make pint fail. So a unit text must be short, use only
+    the usual characters, and each exponent must be a plain number from
+    -MAX_UNIT_EXPONENT to MAX_UNIT_EXPONENT, e.g. "m**3" or "s^-1".
+
+    Raises ValueError if the unit text is not allowed.
+    """
+    if len(unit) > MAX_UNIT_LENGTH:
+        raise ValueError(
+            f"A unit can have at most {MAX_UNIT_LENGTH} characters: {unit[:20]!r}..."
+        )
+    if not UNIT_CHARACTERS.fullmatch(unit):
+        raise ValueError(f"The unit {unit!r} has characters that are not allowed.")
+    for exponent in re.finditer(r"\*\*|\^", unit):
+        # The exponent must be a plain number, and no exponent may follow it,
+        # e.g. "m**2" is allowed, but not "m**(2)" or "m**2**2".
+        number = re.match(
+            r"\s*([-+]?\d+(?:\.\d+)?)(?!\s*(?:\*\*|\^|\d|\.))",
+            unit[exponent.end() :],
+        )
+        if number is None or abs(float(number.group(1))) > MAX_UNIT_EXPONENT:
+            raise ValueError(
+                f"Each exponent in a unit must be one plain number from "
+                f'{-MAX_UNIT_EXPONENT} to {MAX_UNIT_EXPONENT}, e.g. "m**3": {unit!r}.'
+            )
+    depth = 0
+    for character in unit:
+        depth += {"(": 1, ")": -1}.get(character, 0)
+        if depth > MAX_UNIT_BRACKETS:
+            raise ValueError(
+                f"A unit can have at most {MAX_UNIT_BRACKETS} brackets inside "
+                f"each other: {unit!r}."
+            )
 
 
 def to_ureg_quantity(value: Any) -> Any:

@@ -203,7 +203,13 @@ class ParseJsonCallbacks:
         # Numbers in files are often text, e.g. "3.5". Use them as numbers.
         if isinstance(value, str) and not is_boolean(value):
             if is_integer(value):
-                return int(value)
+                try:
+                    return int(value)
+                except ValueError as exc:
+                    # Python reads whole numbers with at most 4300 digits.
+                    raise FormulaError(
+                        f"The number in {reference} has too many digits."
+                    ) from exc
             if is_number(value):
                 return float(value)
         return value

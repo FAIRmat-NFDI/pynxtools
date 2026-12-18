@@ -447,7 +447,8 @@ class MyDataReader(MultiFormatReader):
   **Supported formula syntax**
 
     - Numbers, `+`, `-`, `*`, `/`, `**` (to the power of) and brackets.
-    - These functions: `mean`, `sum`, `min`, `max`, `abs`, `sqrt`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `round`, and `convert_units`, `linspace` and `parse_datetime` (see below).
+    - Square brackets make a list. Example: `"@formula:[${@attrs:extent_x}, ${@attrs:extent_y}]"` writes both values together as one array.
+    - These functions: `mean`, `sum`, `min`, `max`, `abs`, `sqrt`, `exp`, `log`, `log10`, `radians`, `degrees`, `sin`, `cos`, `tan`, `round`, and `convert_units`, `linspace` and `parse_datetime` (see below).
     - Formula evaluation is restricted to the expressions, operators, and functions listed above. This prevents arbitrary code execution through formulas in configuration files.
     - Formulas are still powerful: they change the values that are written to the NeXus file. Use them with care, and check the results.
 
@@ -455,6 +456,13 @@ class MyDataReader(MultiFormatReader):
 
     - A value with a unit keeps it in the calculation. In the example, 2 W divided by 1000 Hz gives 0.002 W/Hz, which is the same as 2 mJ. Because the config file asks for `mJ`, the result is converted and written as 2 mJ. Without the `@units` key, it would be written as 0.002 with the unit `watt / hertz`.
     - `convert_units(value, from_unit, to_unit)` gives a plain number a unit and converts it. Example: `"@formula:convert_units(${@attrs:HV}, 'V', 'kV')"` turns 30000 into 30 kV. Write the units in quotes. A unit can also come from the file, e.g. `${@attrs:HV_unit}`.
+    - A unit must be short and simple: at most 100 characters, and a power must be a plain number from -25 to 25, e.g. `m**3`. If not, the formula gives a warning and no value.
+    - In a list, either every value has a unit, or none has. The list gets the unit of the first value: 2 mm and 3 cm become 2 mm and 30 mm.
+
+  **Angles**
+
+    - `sin`, `cos` and `tan` expect radians. For an angle in degrees, use `radians(...)` first: `cos(radians(${@attrs:angle}))`. If the value already has the unit `deg`, this is not needed.
+    - Example, the Stokes vector of light with the polarization angle `psi` in degrees: `"@formula:[1, cos(2 * radians(${@attrs:psi})), sin(2 * radians(${@attrs:psi})), 0]"`.
 
   **Other functions**
 
@@ -466,6 +474,7 @@ class MyDataReader(MultiFormatReader):
     - Formulas are calculated after all other keys. So a formula can use a NeXus path from anywhere in the config file. This also works for the result of another formula: a formula that is needed is calculated first. Formulas that need each other in a loop, e.g. `a` needs `b` and `b` needs `a`, give a warning and no value. The same happens if more than 20 formulas wait for each other in a chain.
     - If a value in `${...}` is missing, the formula gives no value, like a lookup that finds nothing. `"!"` and lists of options work as usual.
     - Numbers that are stored as text in a file, e.g. `"3.5"`, are used as numbers. Other text cannot be used in a calculation.
+    - A formula must give a number, a list of numbers or a value with a unit. If it gives anything else, e.g. a text, you get a warning and no value. Only `parse_datetime` gives a text: the date.
     - Limits keep the time and memory of a formula small: exponents go from -25 to 25, `linspace` makes at most 1,000,000 values, and two arrays are only combined value by value. A result that is too large or not defined, e.g. `exp(1000)` or `log(0)`, gives a warning and no value.
     - In a key with `*`, only the `*` inside `${...}` is replaced, e.g. `"AXISNAME[*]": "@formula:${@data:*.values} * 1000"`. The `*` outside still means "times".
     - A formula with a mistake, e.g. a missing bracket or an unknown function, gives a warning and no value.

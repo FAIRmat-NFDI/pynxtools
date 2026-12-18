@@ -72,6 +72,15 @@ VALUES = {
     "ragged": [[1, 2], [3]],
     "raw_bytes": b"3",
     "dates": np.array(["2026-12-14"], dtype="datetime64[D]"),
+    "extent_x": ureg.Quantity(2.0, "mm"),
+    "extent_y": ureg.Quantity(3.0, "cm"),
+    "angle": 30.0,
+    "angle_in_degrees": ureg.Quantity(30.0, "deg"),
+    "link": {"link": "/entry/data"},
+    "exponent_unit": "m**(9**9**9)",
+    "bracket_unit": "(" * 300 + "m" + ")" * 300,
+    "date": "2026",
+    "date_format": "%Y%Y",
 }
 
 
@@ -100,6 +109,19 @@ VALUES = {
         pytest.param("${empty} * 2", [], id="empty-array"),
         pytest.param("linspace(0, 1, 0)", [], id="linspace-no-values"),
         pytest.param("round(3.14159, 2)", 3.14, id="round"),
+        pytest.param("[${a}, 2]", [3, 2], id="list"),
+        pytest.param("[[1, 2], [3, 4]]", [[1, 2], [3, 4]], id="list-of-lists"),
+        pytest.param(
+            "[${numbers}, ${numbers}] * 2", [[2.0, 4.0, 6.0]] * 2, id="list-of-arrays"
+        ),
+        pytest.param(
+            "[1, cos(2 * radians(${angle})), sin(2 * radians(${angle})), 0]",
+            [1.0, 0.5, 3**0.5 / 2, 0.0],
+            id="stokes-vector-from-an-angle-in-degrees",
+        ),
+        pytest.param("radians(180)", np.pi, id="degrees-to-radians"),
+        pytest.param("degrees(1)", 180 / np.pi, id="radians-to-degrees"),
+        pytest.param("${a}", 3, id="value-without-calculation"),
     ],
 )
 def test_formula_calculates(formula, expected):
@@ -110,9 +132,7 @@ def test_formula_calculates(formula, expected):
     """
     result = evaluate_formula(formula, VALUES.get)
 
-    if isinstance(result, np.ndarray):
-        result = result.tolist()
-    assert result == pytest.approx(expected)
+    np.testing.assert_allclose(result, expected)
 
 
 @pytest.mark.parametrize(
@@ -134,6 +154,21 @@ def test_formula_calculates(formula, expected):
         pytest.param(
             "${other_power} / ${rate}", 2.0, "mJ", id="unit-from-another-registry"
         ),
+        pytest.param(
+            "[${extent_x}, ${extent_y}]",
+            [2.0, 30.0],
+            "mm",
+            id="list-gets-the-unit-of-the-first-value",
+        ),
+        pytest.param(
+            "cos(${angle_in_degrees})", 3**0.5 / 2, "", id="cos-of-an-angle-in-degrees"
+        ),
+        pytest.param(
+            "convert_units(2, 'm**2', 'cm**2')",
+            20000.0,
+            "cm**2",
+            id="unit-with-exponent",
+        ),
     ],
 )
 def test_formula_with_units(formula, expected_value, expected_unit):
@@ -144,7 +179,7 @@ def test_formula_with_units(formula, expected_value, expected_unit):
     """
     result = evaluate_formula(formula, VALUES.get)
 
-    assert result.to(expected_unit).magnitude == pytest.approx(expected_value)
+    np.testing.assert_allclose(result.to(expected_unit).magnitude, expected_value)
 
 
 @pytest.mark.parametrize(
@@ -201,7 +236,30 @@ def test_missing_value_gives_no_value():
         pytest.param("load('data.npy')", id="numpy-function-not-in-the-list"),
         pytest.param("${a}.real", id="attribute"),
         pytest.param("${numbers}[0]", id="indexing"),
-        pytest.param("[1, 2]", id="list"),
+        pytest.param("1, 5", id="tuple"),
+        pytest.param("[]", id="empty-list"),
+        pytest.param("[${power}, 2]", id="list-with-and-without-unit"),
+        pytest.param("[${power}, ${rate}]", id="list-with-units-that-do-not-fit"),
+        pytest.param("[${numbers}, ${list}]", id="list-of-arrays-of-different-lengths"),
+        pytest.param("[${a}, ${text}]", id="list-with-text"),
+        pytest.param("${text}", id="text-without-calculation"),
+        pytest.param("${words}", id="list-of-text-without-calculation"),
+        pytest.param("${link}", id="link-without-calculation"),
+        pytest.param("99999999999999999999999", id="whole-number-too-large"),
+        pytest.param(
+            "convert_units(1, 'm**(9**9**9)', 'm')", id="unit-with-huge-exponent"
+        ),
+        pytest.param(
+            "convert_units(1, ${exponent_unit}, 'm')",
+            id="unit-from-the-file-with-huge-exponent",
+        ),
+        pytest.param(
+            "convert_units(1, ${bracket_unit}, 'm')", id="unit-with-too-many-brackets"
+        ),
+        pytest.param("convert_units(1e300, 'Tm', 'fm')", id="converted-unit-too-large"),
+        pytest.param(
+            "parse_datetime(${date}, ${date_format})", id="date-format-not-valid"
+        ),
         pytest.param("lambda: 1", id="lambda"),
         pytest.param("a + 1", id="unknown-name"),
         pytest.param("sqrt", id="function-without-call"),
