@@ -52,8 +52,13 @@ KNOWN = "Known prefixes: @attrs, @data, @eln, @link."
         ),
         pytest.param(
             {"/ENTRY/program_name": "user@example.com"},
+            [f'Unknown prefix "@example" in /ENTRY/program_name. {KNOWN}'],
+            id="at-sign-inside-a-text-is-read-as-a-prefix",
+        ),
+        pytest.param(
+            {"/ENTRY/program_name": "['@eln:a,b', '@attrs:c']"},
             [],
-            id="at-sign-inside-a-text-is-not-a-prefix",
+            id="comma-inside-a-path-in-a-list-of-choices",
         ),
         pytest.param(
             {"/ENTRY/NXODD_name[nxodd_name]/unknown_field": "@attrs:x"},

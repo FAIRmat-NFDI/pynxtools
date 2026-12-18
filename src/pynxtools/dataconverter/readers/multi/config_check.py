@@ -26,13 +26,17 @@ from pathlib import Path
 from typing import Any
 
 from pynxtools.dataconverter.helpers import ValidationProblem, collector
+from pynxtools.dataconverter.readers.multi.reader import (
+    ParseJsonCallbacks,
+    split_config_value,
+)
 from pynxtools.dataconverter.readers.utils import flatten_json, parse_flatten_json
 from pynxtools.dataconverter.validation import validate_dict_against
 
 logger = logging.getLogger("pynxtools")
 
-#: The prefixes a config value can start with.
-KNOWN_PREFIXES = ("@attrs", "@data", "@eln", "@link")
+#: The prefixes the MultiFormatReader knows, e.g. "@attrs" and "@data".
+KNOWN_PREFIXES = tuple(sorted(ParseJsonCallbacks().special_key_map))
 
 #: The name used for every entry, e.g. "/ENTRY/title" is checked as
 #: "/ENTRY[entry]/title". Links in config files also use it ("/entry/...").
@@ -68,26 +72,6 @@ class _MessageList(logging.Handler):
         # Another handler may already have put "WARNING: " in front.
         text = record.getMessage()
         self.messages.append(text.removeprefix(f"{record.levelname}: "))
-
-
-def _prefixes_in(value: str) -> list[str]:
-    """
-    Find the prefixes in a config value.
-
-    Example: "@attrs:power" gives ["@attrs"]. A list of choices, e.g.
-    "['@eln:power', '@attrs:power']", gives ["@eln", "@attrs"].
-    """
-    value = value.lstrip("!")
-    if value.startswith("[") and value.endswith("]"):
-        choices = [choice.strip(" '\"") for choice in value[1:-1].split(",")]
-    else:
-        choices = [value]
-    prefixes = []
-    for choice in choices:
-        found = re.match(r"(@\w+)", choice)
-        if found:
-            prefixes.append(found.group(1))
-    return prefixes
 
 
 def _as_template(config: dict[str, Any]) -> dict[str, Any]:
@@ -160,10 +144,11 @@ def check_config(
                 del config[key]
 
         for key, value in config.items():
-            if not isinstance(value, str):
+            if not isinstance(value, str) or "@" not in value:
                 continue
-            for prefix in _prefixes_in(value):
-                if prefix not in KNOWN_PREFIXES:
+            # The reader reads "@..." anywhere in a text as a prefix.
+            for prefix, _ in split_config_value(value):
+                if prefix and prefix not in KNOWN_PREFIXES:
                     logger.warning(
                         f'Unknown prefix "{prefix}" in {key}. '
                         f"Known prefixes: {', '.join(KNOWN_PREFIXES)}."
