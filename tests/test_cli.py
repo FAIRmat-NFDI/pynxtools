@@ -59,6 +59,7 @@ class TestPynxGroup:
             "read",
             "convert",
             "validate",
+            "validate-config",
             "generate-eln",
             "inspect-appdef",
             "nomad",

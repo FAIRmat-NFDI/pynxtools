@@ -407,3 +407,19 @@ def test_link_from_the_nxdl_is_empty_in_the_template(template):
     """
     assert "/ENTRY[entry]/my_link" in template["optional"]
     assert template["optional"]["/ENTRY[entry]/my_link"] is None
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        pytest.param(5, True, id="positive-number"),
+        pytest.param([1, 2, 3], True, id="positive-numbers"),
+        pytest.param(0, False, id="zero"),
+        pytest.param([1, -2], False, id="one-negative-number"),
+        pytest.param("x", False, id="text"),
+        pytest.param(["1", "2"], False, id="list-of-text"),
+    ],
+)
+def test_is_positive_int(value, expected):
+    """Text is not a positive number, and does not stop the validation."""
+    assert helpers.is_positive_int(value) is expected

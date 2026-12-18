@@ -263,6 +263,14 @@ Note that here we are using `@`-prefixes which are used to fill the template fro
 
 The `set_config_file` method is already built into `MultiFormatReader` — the `.json` extension mapping in `self.extensions` is all that is needed and no override is required.
 
+You can check the config file before you have any data:
+
+```console
+pynx validate-config config_file.json --nxdl NXsimple
+```
+
+This reports keys that do not fit `NXsimple`, values with an unknown prefix (e.g. `@attr:` instead of `@attrs:`), and links to keys that are not in the config file. Keys that are not in the application definition are allowed in NeXus, but they are reported too. Add `--ignore-undocumented` to leave them out.
+
 ## Filling the template from the read-in data
 
 Finally, after reading in all of the data and metadata as well as designing the config file, we can start filling the template. For this, we must implement functions that are called using the reader's **callbacks**.
