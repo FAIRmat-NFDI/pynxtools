@@ -37,7 +37,29 @@ It is also possible to define in the data conversion process whether the data sh
 
 During data conversion, the validation shows all warnings and info messages, with one exception. Some fields and attributes have an open list of suggested values (an open enumeration). To use a value that is not in the list on purpose, you mark it as custom: for a field, set its attribute `custom` to `true`; for an attribute `my_attribute`, add the attribute `my_attribute_custom` set to `true`. Then you already know that the value is not in the list, so this info message is only shown with `pynx convert --verbose`. `pynx validate` always shows all messages.
 
-Since the validation is performed during the conversion, it is possible to automatically correct the data: as a convenience feature, any instance data that produces invalid files (e.g., when an HDF5 field would be named the same as a group in the NeXus definitions) are removed before writing the files. In addition, if a mismatch between the data type of the instance and the concept is detected, we convert these values silently if possible. As an example, we convert from int to float or from the string representation of bools (`"true"`/`"false"`) to actual booleans.
+Since the validation is performed during the conversion, it is possible to automatically correct the data: as a convenience feature, any instance data that produces invalid files (e.g., when an HDF5 field would be named the same as a group in the NeXus definitions) are removed before writing the files. In addition, values with the wrong data type are converted, as long as nothing gets lost. This happens without a message.
+
+Each field in a NeXus definition has a data type, such as `NX_FLOAT` for a decimal number or `NX_CHAR` for text. If your value has a different type, it is converted like this:
+
+| Type of the field     | Your value   | Written to the file |
+| --------------------- | ------------ | ------------------- |
+| `NX_FLOAT`            | `3`          | `3.0`               |
+| `NX_FLOAT`            | `"1E+9"`     | `1e9`               |
+| `NX_FLOAT`            | `"nan"`      | `nan`               |
+| `NX_INT`, `NX_POSINT` | `"5"`        | `5`                 |
+| `NX_INT`              | `["1", "2"]` | `[1, 2]`            |
+| `NX_NUMBER`           | `"2.5"`      | `2.5`               |
+| `NX_BOOLEAN`          | `"true"`     | `True`              |
+| `NX_CHAR`             | `1000679`    | `"1000679"`         |
+
+If a value can't be converted without losing something, it is written as it is, and you get a warning. For example:
+
+- `"2.5"` stays text for an `NX_INT` field, because a whole number can't hold the `.5`.
+- `"0.12345678901234567"` stays text for an `NX_FLOAT` field, because a float keeps only 15 digits.
+- `9007199254740993` stays a whole number for an `NX_FLOAT` field, because the float would lose the last digit. This applies to all whole numbers larger than 2^53.
+- Text that is not a number, such as `"abc"`, stays text.
+
+Values are only converted during the data conversion. `pynx validate` checks an existing file as it is, and converts nothing.
 
 ## `pynx validate`: Validate existing NeXus/HDF5 files
 

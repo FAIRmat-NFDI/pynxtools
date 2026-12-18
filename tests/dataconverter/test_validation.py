@@ -513,7 +513,7 @@ def format_error_message(msg: str) -> str:
             alter_dict(
                 TEMPLATE,
                 "/ENTRY[my_entry]/NXODD_name[nxodd_name]/int_value",
-                ["1", "2", "3"],
+                ["1", "2.5", "3"],
             ),
             [
                 "The value at /ENTRY[my_entry]/NXODD_name[nxodd_name]/int_value should"
@@ -589,7 +589,7 @@ def format_error_message(msg: str) -> str:
             alter_dict(
                 TEMPLATE,
                 "/ENTRY[my_entry]/NXODD_name[nxodd_name]/number_value",
-                "0",
+                "zero",
             ),
             [
                 "The value at /ENTRY[my_entry]/NXODD_name[nxodd_name]/number_value should be one of the following Python types: (<class 'int'>, <class 'numpy.integer'>, <class 'float'>, <class 'numpy.floating'>), as defined in the NXDL as NX_NUMBER."
@@ -685,14 +685,14 @@ def format_error_message(msg: str) -> str:
         ),
         pytest.param(
             alter_dict(
-                TEMPLATE, "/ENTRY[my_entry]/NXODD_name[nxodd_name]/char_value", 3
+                TEMPLATE, "/ENTRY[my_entry]/NXODD_name[nxodd_name]/char_value", [3, 4]
             ),
             [
                 "The value at /ENTRY[my_entry]/NXODD_name[nxodd_name]/char_value should be one of the following Python types:"
                 " (<class 'str'>, <class 'numpy.character'>),"
                 " as defined in the NXDL as NX_CHAR."
             ],
-            id="int-instead-of-chars",
+            id="int-list-instead-of-chars",
         ),
         pytest.param(
             alter_dict(
@@ -741,7 +741,7 @@ def format_error_message(msg: str) -> str:
             alter_dict(
                 TEMPLATE,
                 "/ENTRY[my_entry]/NXODD_name[nxodd_name]/float_value",
-                np.array(["2.0", "3.0"], dtype=np.str_),
+                np.array(["2.0", "three"], dtype=np.str_),
             ),
             [
                 "The value at /ENTRY[my_entry]/NXODD_name[nxodd_name]/float_value should be "
@@ -1517,11 +1517,11 @@ def format_error_message(msg: str) -> str:
             alter_dict(
                 TEMPLATE,
                 "/ENTRY[my_entry]/NXODD_name[nxodd_name]/type/@array",
-                ["0", 1, 2],
+                ["zero", 1, 2],
             ),
             [
                 "The value at /ENTRY[my_entry]/NXODD_name[nxodd_name]/type/@array should be one of the following Python types: (<class 'int'>, <class 'numpy.integer'>), as defined in the NXDL as NX_INT.",
-                "The value '['0', 1, 2]' at /ENTRY[my_entry]/NXODD_name[nxodd_name]/type/@array should be one of the following: [[0, 1, 2], [2, 3, 4]].",
+                "The value '['zero', 1, 2]' at /ENTRY[my_entry]/NXODD_name[nxodd_name]/type/@array should be one of the following: [[0, 1, 2], [2, 3, 4]].",
             ],
             id="wrong-type-array-in-attribute",
         ),
