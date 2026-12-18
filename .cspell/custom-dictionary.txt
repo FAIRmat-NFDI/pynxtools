@@ -61,6 +61,7 @@ Markus
 Metainfo
 Monopd
 Mozumder
+Mult
 Márquez
 Mülheim
 NFDI
@@ -162,7 +163,9 @@ elems
 elist
 ellips
 ellipsometry
+elts
 emittance
+errstate
 execinfo
 fairmat
 fillvalue
@@ -199,6 +202,7 @@ iinfo
 imagej
 infile
 instancename
+iscomplexobj
 isdt
 isscalar
 issubdtype
@@ -216,6 +220,7 @@ levelname
 levelno
 libversion
 lineterm
+linspace
 listified
 listify
 loadgroup

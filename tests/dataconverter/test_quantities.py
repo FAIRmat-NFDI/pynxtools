@@ -103,6 +103,13 @@ def pynx_caplog(caplog):
             id="unknown-unit-warns",
         ),
         pytest.param(
+            {"voltage": ureg.Quantity(30000, "V"), "voltage/@units": "V**(9**9**9)"},
+            30000,
+            "volt",
+            True,
+            id="unit-with-huge-exponent-warns",
+        ),
+        pytest.param(
             {"voltage": OTHER_UREG.Quantity(30000, "V"), "voltage/@units": "kV"},
             30.0,
             "kV",
