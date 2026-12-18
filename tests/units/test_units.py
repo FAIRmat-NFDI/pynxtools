@@ -6,7 +6,7 @@
 
 import pytest
 
-from pynxtools.units import NXUnitSet, ureg
+from pynxtools.units import NXUnitSet, check_unit, ureg
 
 
 @pytest.mark.parametrize(
@@ -77,3 +77,38 @@ def test_get_default_unit(unit_category, expected):
 @pytest.mark.parametrize("unit_category", ["NX_ANY", "NX_TRANSFORMATION"])
 def test_get_default_unit_none_for_unconstrained_categories(unit_category):
     assert NXUnitSet.get_default_unit(unit_category) is None
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param("kV", id="short-unit"),
+        pytest.param("m**3", id="exponent"),
+        pytest.param("s^-1", id="negative-exponent"),
+        pytest.param("m**25", id="largest-exponent"),
+        pytest.param("kg/(m*s)", id="brackets"),
+        pytest.param("µm", id="letter-that-is-not-ascii"),
+        pytest.param("°C", id="degree-sign"),
+        pytest.param("%", id="percent"),
+    ],
+)
+def test_check_unit_allows_usual_units(unit):
+    check_unit(unit)
+
+
+@pytest.mark.parametrize(
+    "unit, message",
+    [
+        pytest.param("m**(9**9**9)", "Each exponent", id="exponent-in-brackets"),
+        pytest.param("m**2**2", "Each exponent", id="exponent-of-an-exponent"),
+        pytest.param("m**26", "Each exponent", id="exponent-too-large"),
+        pytest.param("m^-26", "Each exponent", id="negative-exponent-too-large"),
+        pytest.param("((((((m))))))", "brackets inside each other", id="deep-brackets"),
+        pytest.param("m" * 101, "at most 100 characters", id="too-long"),
+        pytest.param("m; import os", "not allowed", id="other-characters"),
+    ],
+)
+def test_check_unit_refuses_unsafe_units(unit, message):
+    """A unit text from a file must not freeze pint or make it fail."""
+    with pytest.raises(ValueError, match=message):
+        check_unit(unit)

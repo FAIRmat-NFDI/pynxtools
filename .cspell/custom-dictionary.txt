@@ -163,6 +163,7 @@ elems
 elist
 ellips
 ellipsometry
+elts
 emittance
 errstate
 execinfo

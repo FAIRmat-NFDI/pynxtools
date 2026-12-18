@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 import pint
 
-from pynxtools.units import to_ureg_quantity, ureg
+from pynxtools.units import check_unit, to_ureg_quantity, ureg
 
 logger = logging.getLogger("pynxtools")
 
@@ -124,8 +124,15 @@ def whole_numbers_to_float(value: Any) -> Any:
 
 
 def is_finite(value: Any) -> bool:
-    """Return True if a number, or every number in an array, is not inf or nan."""
-    return bool(np.all(np.isfinite(getattr(value, "magnitude", value))))
+    """
+    Return True if a number, or every number in an array, is not inf or nan.
+
+    Values that are not numbers, e.g. a unit text, also give True.
+    """
+    magnitude = np.asarray(getattr(value, "magnitude", value))
+    if magnitude.dtype.kind not in "iufc":
+        return True
+    return bool(np.all(np.isfinite(magnitude)))
 
 
 def without_overflow(function: Callable[..., Any], *values: Any) -> Any:
@@ -174,6 +181,11 @@ def convert_units(value: Any, from_unit: Any, to_unit: Any) -> Any:
     for unit in (from_unit, to_unit):
         if not isinstance(unit, str):
             raise FormulaError(f"A unit must be text, e.g. 'kV', not {unit!r}.")
+        # The unit text can come from a file, e.g. ${@attrs:unit}.
+        try:
+            check_unit(unit)
+        except ValueError as exc:
+            raise FormulaError(str(exc)) from exc
     value = as_number(value)
     if isinstance(value, ureg.Quantity):
         return value.to(from_unit).to(to_unit)
@@ -267,6 +279,8 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "exp": lambda x: np.exp(as_number(x)),
     "log": lambda x: np.log(as_number(x)),
     "log10": lambda x: np.log10(as_number(x)),
+    "radians": lambda x: np.radians(as_number(x)),
+    "degrees": lambda x: np.degrees(as_number(x)),
     "sin": lambda x: np.sin(as_number(x)),
     "cos": lambda x: np.cos(as_number(x)),
     "tan": lambda x: np.tan(as_number(x)),
@@ -287,7 +301,8 @@ UNARY_OPERATORS: dict[type, Callable[[Any], Any]] = {
 }
 
 #: The parts of a parsed formula that are allowed. Everything else, e.g.
-#: attribute access (``x.y``), indexing (``x[0]``) or lists, is refused.
+#: attribute access (``x.y``), indexing (``x[0]``) or tuples (``1, 5``), is
+#: refused.
 ALLOWED_NODES = (
     ast.Expression,
     ast.Constant,
@@ -296,6 +311,7 @@ ALLOWED_NODES = (
     ast.BinOp,
     ast.UnaryOp,
     ast.Call,
+    ast.List,
     *BINARY_OPERATORS,
     *UNARY_OPERATORS,
 )
@@ -387,6 +403,30 @@ def check_size(left: Any, right: Any) -> None:
         )
 
 
+def make_list(items: list[Any]) -> Any:
+    """
+    Put values into one array, e.g. ``[${x}, ${y}]`` gives ``[x, y]``.
+
+    If the values have a unit, they must all have one, and the array gets
+    the unit of the first value. Example: ``[1 mm, 2 cm]`` gives
+    ``[1, 20] mm``.
+    """
+    if not items:
+        raise FormulaError("A list needs at least one value.")
+    with_unit = [isinstance(item, ureg.Quantity) for item in items]
+    if any(with_unit) and not all(with_unit):
+        raise FormulaError("Either all values in a list have a unit, or none.")
+    try:
+        if all(with_unit):
+            unit = items[0].units
+            magnitudes = [item.to(unit).magnitude for item in items]
+            return ureg.Quantity(np.asarray(magnitudes), unit)
+        return np.asarray(items)
+    except (pint.errors.PintError, ValueError) as exc:
+        # e.g. "m" and "s" together, or values of different lengths.
+        raise FormulaError(f"These values cannot be put into one list: {exc}") from exc
+
+
 def calculate(node: ast.AST, values: dict[str, Any]) -> Any:
     """
     Calculate a checked formula, part by part.
@@ -410,6 +450,8 @@ def calculate(node: ast.AST, values: dict[str, Any]) -> Any:
         if isinstance(node.op, ast.Pow):
             return without_overflow(power, left, right)
         return without_overflow(BINARY_OPERATORS[type(node.op)], left, right)
+    if isinstance(node, ast.List):
+        return make_list([as_number(calculate(item, values)) for item in node.elts])
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         arguments = [calculate(argument, values) for argument in node.args]
         function = FUNCTIONS[node.func.id]
@@ -419,7 +461,8 @@ def calculate(node: ast.AST, values: dict[str, Any]) -> Any:
             raise FormulaError(
                 f"{node.func.id} cannot take {len(arguments)} values."
             ) from exc
-        return function(*arguments)
+        # e.g. convert_units(1e300, "Tm", "fm") would give inf.
+        return without_overflow(function, *arguments)
     raise FormulaError(f"{type(node).__name__} is not allowed.")
 
 
@@ -470,11 +513,28 @@ def evaluate_formula(expression: str, resolve: Callable[[str], Any]) -> Any:
         # numpy normally only warns if a result is too large or not defined,
         # e.g. exp(1000) or log(0), and writes inf or nan. Here it fails.
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            return calculate(tree, values)
+            result = calculate(tree, values)
+            if is_date(tree):
+                return result
+            # The result must be a number, also for a formula without any
+            # calculation, e.g. "${@attrs:x}" where x is a text or a link.
+            return as_number(result)
     except FormulaError:
         raise
-    # pint and numpy raise these for values or units that do not fit.
-    except (ArithmeticError, AttributeError, TypeError, ValueError) as exc:
-        raise FormulaError(f"The calculation failed: {exc}") from exc
     except RecursionError as exc:
         raise FormulaError("The formula is too deeply nested.") from exc
+    # A formula never stops the whole conversion. pint, numpy and Python
+    # raise many kinds of errors for values or units that do not fit, e.g.
+    # a date format such as "%Y%Y".
+    except Exception as exc:
+        raise FormulaError(f"The calculation failed: {exc}") from exc
+
+
+def is_date(tree: ast.Expression) -> bool:
+    """Return True if the whole formula is ``parse_datetime(...)``, which gives a text."""
+    body = tree.body
+    return (
+        isinstance(body, ast.Call)
+        and isinstance(body.func, ast.Name)
+        and body.func.id == "parse_datetime"
+    )
