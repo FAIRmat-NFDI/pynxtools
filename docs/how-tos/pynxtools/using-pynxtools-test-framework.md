@@ -102,6 +102,27 @@ This test can also be configured:
 
     If you do want to disable the comparison for the value of `entry/start_time`, you can pass a dictionary to `ignore_sections`. In this example, the dictionary `{"FIELD (//entry/start_time)": ["value:"]}` would disable the comparison of the `value` line. Any other line in this section can be disabled by adding more strings to the list (e.g. `DEBUG - value:`), whereas additional sections can be ignored by adding to the `ignore_sections` dictionary.
 
+## How to check the config files of a reader plugin
+
+A test can check every config file that a plugin ships, without any data file. `assert_valid_config` fails the test and lists each problem, e.g. a key that does not fit the application definition or an unknown prefix such as `@attr:`:
+
+```python
+from pathlib import Path
+
+import pytest
+
+from pynxtools.testing.config_check import assert_valid_config
+
+CONFIGS = Path(__file__).parent.parent / "src" / "pynxtools_foo" / "config"
+
+
+@pytest.mark.parametrize("config", sorted(CONFIGS.glob("*.json")))
+def test_config_file(config):
+    assert_valid_config(config, "NXfoo")
+```
+
+Keys that are not in the application definition are allowed in NeXus, but they are reported too. Pass `ignore_undocumented=True` to leave them out.
+
 ## How to write an integration test for a NOMAD example in a reader plugin
 
 It is also possible to ship NOMAD Example Uploads directly with the reader plugin. As an example, `pynxtools-mpes` comes with its own [NOMAD example](https://github.com/FAIRmat-NFDI/pynxtools-mpes/tree/bring-in-examples/src/pynxtools_mpes/nomad) using the [`ExampleUploadEntryPoint`](https://nomad-lab.eu/prod/v1/staging/docs/howto/plugins/example_uploads.html) of NOMAD.

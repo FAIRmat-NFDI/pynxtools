@@ -43,6 +43,17 @@ See [Learn > pynxtools > Validation of NeXus files](../learn/pynxtools/nexus-val
     :style: table
     :list_subcommands: True
 
+## Config file check — `pynx validate-config`
+
+Checks a config file of the `MultiFormatReader` against a NeXus application definition, without any data file. It reports keys that do not fit the definition, values with an unknown prefix (e.g. `@attr:` instead of `@attrs:`), and links to keys that are not in the config file.
+
+::: mkdocs-click
+    :module: pynxtools.dataconverter.cli
+    :command: validate_config
+    :prog_name: pynx validate-config
+    :depth: 2
+    :style: table
+
 ## NeXus file annotator — `pynx read`
 
 Annotates every node in a NeXus/HDF5 file with NXDL documentation, optionality, data types, unit categories, and inheritance paths. Backed by `Annotator` in `pynxtools.annotator.annotator`.
