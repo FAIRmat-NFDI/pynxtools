@@ -12,8 +12,8 @@ Replaces XML/NXDL schema resolution with:
 - _SectionIndex for Python annotation lookup (NeXusGroup.nx_class → SubSection)
 
 Key differences from parser_v1:
-- archive.data is the Entry/Arpes/Xps instance directly (no Root wrapper)
-- One NomadVisitorV2 per NXentry; multi-NXentry files produce multiple archives
+- The file gets its own NOMAD entry (Root), and so does each NXentry in it
+- For an NXentry, archive.data is the Entry/<Technique> instance directly
 - No get_nxdl_doc() calls; no _rename_nx_for_nomad() calls
 - No __field/__group suffixes in quantity names
 - m_nx_data_path stored as a JSON dict directly on archive.data (the Entry instance)
@@ -1078,11 +1078,7 @@ def _archive_path_for(section: MSection) -> str:
 class NexusParserV2(MatchingParser):
     """NOMAD parser for NeXus files using generated Python Metainfo.
 
-    Produces one NOMAD archive entry per NXentry group.  Single-NXentry files
-    produce one archive (``archive.data = Arpes()``).  Multi-NXentry files use
-    NOMAD's child-archive mechanism: ``is_mainfile`` returns the additional entry
-    names as child keys; NOMAD pre-creates the child archives; ``parse`` populates
-    each one with a dedicated ``NomadVisitorV2`` instance.
+    Creates one NOMAD entry for the file and one for each NXentry in it.
     """
 
     creates_children = True
@@ -1095,7 +1091,7 @@ class NexusParserV2(MatchingParser):
         decoded_buffer: str,
         compression: str | None = None,
     ) -> bool | list[str]:
-        """Return list of child keys for every NeXus file (always includes 'root')."""
+        """Return the names of the NXentry groups; NOMAD creates an entry for each."""
         if not super().is_mainfile(filename, mime, buffer, decoded_buffer, compression):
             return False
 
@@ -1109,9 +1105,7 @@ class NexusParserV2(MatchingParser):
         if len(entry_names) == 0:
             return True
 
-        # First entry → main archive; remaining entries + "root" → child archives.
-        # "root" is always added so every NeXus file gets a grouping Root entry.
-        return entry_names[1:] + ["root"]
+        return entry_names
 
     def parse(
         self,
@@ -1137,10 +1131,15 @@ class NexusParserV2(MatchingParser):
 
         # Build entry_name → archive mapping
         child_archives = child_archives or {}
-        entry_archive_map: dict[str, EntryArchive] = {entry_names[0]: archive}
-        for name in entry_names[1:]:
+        entry_archive_map: dict[str, EntryArchive] = {}
+        for name in entry_names:
             if name in child_archives:
                 entry_archive_map[name] = child_archives[name]
+            else:
+                logger.warning(
+                    "NOMAD created no entry for this NXentry, it is not parsed",
+                    target_name=name,
+                )
 
         handler = NexusFileHandler(mainfile)
         all_sample_refs: dict[str, list[MSection]] = {
@@ -1171,25 +1170,23 @@ class NexusParserV2(MatchingParser):
                 entry_archive, visitor.sample_class_refs, logger
             )
 
-        # Create one Root (Experiment) archive per file that links all NXentry archives.
-        if "root" in child_archives:
-            root_archive = child_archives["root"]
-            root_visitor = NomadVisitorV2(
-                archive=root_archive,
-                target_entry_name="",
-                entry_definition=None,
-                nxs_fname=nxs_fname,
-                logger=logger,
-            )
-            handler.process(root_visitor)
-            self._create_root_entry(
-                root_archive,
-                entry_names,
-                prescan.entry_definitions,
-                nxs_fname,
-            )
-            # Chemical formula normalization across all sub-entries
-            self._normalize_chemical_formula(root_archive, all_sample_refs, logger)
+        # Fill the entry for the file itself
+        root_visitor = NomadVisitorV2(
+            archive=archive,
+            target_entry_name="",
+            entry_definition=None,
+            nxs_fname=nxs_fname,
+            logger=logger,
+        )
+        handler.process(root_visitor)
+        self._create_root_entry(
+            archive,
+            entry_names,
+            prescan.entry_definitions,
+            nxs_fname,
+        )
+        # Chemical formula normalization across all NXentry archives
+        self._normalize_chemical_formula(archive, all_sample_refs, logger)
 
     def _set_entry_metadata(
         self,
@@ -1221,7 +1218,7 @@ class NexusParserV2(MatchingParser):
         entry_definitions: dict[str, str | None],
         nxs_fname: str,
     ) -> None:
-        """Populate the Root (Experiment) archive that groups all NXentries from this file."""
+        """Fill the entry for the file, which lists all its NXentry groups."""
 
         # NomadVisitorV2 (target_entry_name="") already set root_archive.data to a
         # Root() populated with the NXroot HDF5 group's own attributes (file_name,
@@ -1234,7 +1231,7 @@ class NexusParserV2(MatchingParser):
             root_archive.metadata = EntryMetadata()
         file_stem = os.path.splitext(os.path.basename(nxs_fname))[0]
         root_archive.metadata.entry_name = f"{file_stem} (NeXus file)"
-        root_archive.metadata.entry_type = "Experiment"
+        root_archive.metadata.entry_type = "NeXus file"
         root_archive.metadata.domain = "nexus"
         root_archive.metadata.readonly = True
 

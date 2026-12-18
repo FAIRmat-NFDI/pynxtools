@@ -377,13 +377,8 @@ class Root(Object, basesections.Experiment, EntryData):
                 return
 
             new_steps = []
-            for i, entry_name in enumerate(self.m_entry_paths):
-                # entry_names[0] → main archive (no mainfile_key)
-                # entry_names[1:] → child archives (mainfile_key = entry_name)
-                if i == 0:
-                    entry_id = generate_entry_id(upload_id, mainfile)
-                else:
-                    entry_id = generate_entry_id(upload_id, mainfile, entry_name)
+            for entry_name in self.m_entry_paths:
+                entry_id = generate_entry_id(upload_id, mainfile, entry_name)
                 step = ExperimentStep()
                 step.name = entry_name
                 step.activity = f"../upload/archive/{entry_id}#data"

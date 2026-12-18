@@ -85,6 +85,10 @@ You can find more details about this technicality here [Learn → pynxtools → 
 
 The key quantities indexed by the NeXus normalizer depend on the application definition: common entries include technique name (`definition`), sample identifiers, start time, and instrument names.
 
+### Files with several NXentry groups
+
+When a NeXus file is uploaded, the v2 parser (`nexus_parser_v2`) creates one NOMAD entry for the file and one for each `NXentry` in it. A file with three measurements gives you four entries. The entry for the file shows general information, such as the file name and creation time (taken from the `NXroot` class), and links to the measurements. Each measurement has its own entry with its own entry type and data.
+
 ---
 
 ## Metainfo: NeXus definitions as a NOMAD schema
