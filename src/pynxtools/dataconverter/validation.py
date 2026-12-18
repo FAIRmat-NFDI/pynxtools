@@ -877,6 +877,7 @@ class ValidationVisitor(NexusVisitor):
                 attr_data,
                 node.dtype,
                 full_path,
+                convert=False,
             )
 
             is_valid_enum(
