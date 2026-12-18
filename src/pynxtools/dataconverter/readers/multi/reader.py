@@ -146,6 +146,31 @@ class ParseJsonCallbacks:
         return self.special_key_map.get(precursor, self.identity)(key, value)
 
 
+def split_config_value(value: str) -> list[tuple[str, str]]:
+    """
+    Split a config value into its prefixes and paths.
+
+    Examples: "@attrs:power" gives [("@attrs", "power")]. A list of
+    choices, e.g. "['@eln:power', '@attrs:power']", gives one pair for each
+    choice. A value without "@" gives [("", value)].
+    """
+
+    def split_one(value: str) -> tuple[str, str]:
+        found = re.findall(r"(@\w+)(?::(.*))?", value)
+        if not found:
+            return ("", value)
+        return found[0]
+
+    try:
+        # A list of choices, e.g. "['@eln:power', '@attrs:power']".
+        choices = ast.literal_eval(value.lstrip("!"))
+    except (SyntaxError, ValueError):
+        return [split_one(value)]
+    if not isinstance(choices, list):
+        return [split_one(value)]
+    return [split_one(choice) for choice in choices]
+
+
 def resolve_special_keys(
     new_entry_dict: dict[str, Any],
     key: str,
@@ -180,42 +205,12 @@ def resolve_special_keys(
 
         return value
 
-    def parse_config_value(value: str) -> tuple[str, Any]:
-        """
-        Separates the prefixes (denoted by "@") from the rest
-        of the value.
-
-        Parameters
-        ----------
-        value : str
-            Config dict value.
-
-        Returns
-        -------
-        tuple[str, Any]
-            Tuple like (prefix, path).
-
-        """
-        # Regex pattern to match @prefix:some_string
-        pattern = r"(@\w+)(?::(.*))?"
-        prefixes = re.findall(pattern, value)
-        if not prefixes:
-            return ("", value)
-        return prefixes[0]
-
     # Handle non-keyword values
     if not isinstance(value, str) or "@" not in str(value):
         new_entry_dict[key] = value
         return
 
-    prefixes: list[tuple[str, str]] = []
-
-    try:
-        # Safely evaluate the string to a list
-        list_value = ast.literal_eval(value.lstrip("!"))
-        prefixes = [parse_config_value(v) for v in list_value]
-    except (SyntaxError, ValueError):
-        prefixes = [parse_config_value(value)]
+    prefixes = split_config_value(value)
 
     for prefix, path in prefixes:
         if not prefix.startswith("@"):
