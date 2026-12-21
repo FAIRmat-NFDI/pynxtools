@@ -13,8 +13,8 @@ All pynxtools command-line tools are available under this single entry point::
     pynx convert generate-template    # generate and display a conversion template dictionary
     pynx convert get-readers          # lists all installed readers
     pynx convert reader-info          # show reader capabilities
+    pynx convert validate-config CONFIG_FILE --nxdl NXDL  # check a config file of the MultiFormatReader
     pynx validate NEXUS_FILE          # validate a NeXus file against its application definition
-    pynx validate-config CONFIG_FILE --nxdl NXDL  # check a config file of the MultiFormatReader
     pynx generate-eln                 # generate a reader or NOMAD ELN
     pynx inspect-appdef NXDL          # list fields of an application definition with specific presence constraint
     pynx nomad generate-metainfo      # generate Python NOMAD metainfo classes from NXDL
@@ -26,7 +26,7 @@ Legacy entry points (``read_nexus``, ``dataconverter``, ``generate_eln``,
 import click
 
 from pynxtools.annotator.cli import read
-from pynxtools.dataconverter.cli import convert, list_keys, validate, validate_config
+from pynxtools.dataconverter.cli import convert, list_keys, validate
 from pynxtools.eln_mapper.cli import generate_eln
 from pynxtools.nexus.cli import inspect_appdef
 
@@ -70,7 +70,6 @@ def pynx():
 pynx.add_command(read, name="read")
 pynx.add_command(convert, name="convert")
 pynx.add_command(validate, name="validate")
-pynx.add_command(validate_config, name="validate-config")
 pynx.add_command(generate_eln, name="generate-eln")
 pynx.add_command(inspect_appdef, name="inspect-appdef")
 pynx.add_command(list_keys, name="list-keys")

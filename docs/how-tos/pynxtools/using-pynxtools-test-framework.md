@@ -104,7 +104,7 @@ This test can also be configured:
 
 ## How to check the config files of a reader plugin
 
-A test can check every config file that a plugin ships, without any data file. `assert_valid_config` fails the test and lists each problem, e.g. a key that does not fit the application definition or an unknown prefix such as `@attr:`:
+You can write a test that checks all config files of your plugin. No data files are needed for this. `assert_valid_config` fails the test and lists each problem, e.g. a key that does not fit the application definition or an unknown prefix such as `@attr:`:
 
 ```python
 from pathlib import Path
@@ -121,7 +121,7 @@ def test_config_file(config):
     assert_valid_config(config, "NXfoo")
 ```
 
-Keys that are not in the application definition are allowed in NeXus, but they are reported too. Pass `ignore_undocumented=True` to leave them out.
+Keys that are not in the application definition are allowed in NeXus, but they are reported too. Pass `ignore_undocumented=True` to leave them out. Pass `reader="foo"` with the name of your reader to also allow its own prefixes and to check that your reader supports `NXfoo`.
 
 ## How to write an integration test for a NOMAD example in a reader plugin
 

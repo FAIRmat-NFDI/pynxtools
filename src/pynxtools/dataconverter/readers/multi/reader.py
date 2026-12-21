@@ -326,9 +326,10 @@ def resolve_special_keys(
         new_entry_dict[key] = value
         return
 
-    prefixes = split_config_value(value)
+    # One (prefix, path) pair for each lookup, e.g. [("@attrs", "power")].
+    lookups = split_config_value(value)
 
-    for prefix, path in prefixes:
+    for prefix, path in lookups:
         if not prefix.startswith("@"):
             new_entry_dict[key] = try_convert(path)
             break
@@ -347,14 +348,14 @@ def resolve_special_keys(
         optional_groups_to_remove.append(group_to_delete)
         return
 
-    if prefixes and new_entry_dict[key] is None:
+    if lookups and new_entry_dict[key] is None:
         del new_entry_dict[key]
         if missing_keys is not None:
             missing_keys.append(key)
         if not suppress_warning:
             logger.info(
                 f"Could not find value for key {key} with value {value}.\n"
-                f"Tried prefixes: {prefixes}."
+                f"Tried lookups: {lookups}."
             )
 
     # after filling, resolve links again:

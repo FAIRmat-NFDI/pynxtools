@@ -29,6 +29,8 @@ Converts experimental data to NeXus/HDF5 files. Internally uses the reader pipel
 
     Note that simply calling `pynx convert` defaults to `pynx convert run`.
 
+`pynx convert validate-config` checks a config file of the `MultiFormatReader` against a NeXus application definition, without any data file. It reports keys that do not fit the definition, values with an unknown prefix (e.g. `@attr:` instead of `@attrs:`), and links to keys that are not in the config file. With `--reader`, the prefixes of this reader are allowed too, and the command checks that the reader supports the application definition.
+
 ## NeXus file validation — `pynx validate`
 
 Validates an existing HDF5/NeXus file against the NeXus application definition it declares in `NXentry/definition`.
@@ -42,17 +44,6 @@ See [Learn > pynxtools > Validation of NeXus files](../learn/pynxtools/nexus-val
     :depth: 2
     :style: table
     :list_subcommands: True
-
-## Config file check — `pynx validate-config`
-
-Checks a config file of the `MultiFormatReader` against a NeXus application definition, without any data file. It reports keys that do not fit the definition, values with an unknown prefix (e.g. `@attr:` instead of `@attrs:`), and links to keys that are not in the config file.
-
-::: mkdocs-click
-    :module: pynxtools.dataconverter.cli
-    :command: validate_config
-    :prog_name: pynx validate-config
-    :depth: 2
-    :style: table
 
 ## NeXus file annotator — `pynx read`
 

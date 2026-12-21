@@ -33,6 +33,7 @@ def assert_valid_config(
     config: str | Path | dict[str, Any],
     nxdl: str,
     ignore_undocumented: bool = False,
+    reader: str | None = None,
 ) -> None:
     """
     Fail the test if the config file has a problem. All problems are listed.
@@ -42,8 +43,10 @@ def assert_valid_config(
         nxdl: The name of the NeXus application definition, e.g. "NXraman".
         ignore_undocumented: If True, keys that are not in the definition
             are not reported.
+        reader: The name of the reader that uses the config file, e.g.
+            "xps". If given, the prefixes of this reader are allowed.
     """
-    problems = check_config(config, nxdl, ignore_undocumented)
+    problems = check_config(config, nxdl, ignore_undocumented, reader)
     if problems:
         listed = "\n".join(f"- {problem}" for problem in problems)
         raise AssertionError(

@@ -145,9 +145,10 @@ class Collector:
         self.logging = True
         # Without verbose, one INFO message is not logged, see collect_and_log.
         self.verbose = True
-        # If set, only these problems are collected and logged. The config
-        # check uses this to report only problems with the keys.
-        self.only: set[ValidationProblem] | None = None
+        # If set, only these problems are collected and logged; all others
+        # are skipped. None means all problems. The config check uses this to
+        # report only the problems with the keys.
+        self.problems_to_report: set[ValidationProblem] | None = None
 
     def _log(self, path: str, log_type: ValidationProblem, value: Any | None, *args):
         if value is None:
@@ -341,7 +342,10 @@ class Collector:
         **kwargs,
     ):
         """Inserts a path into the data dictionary and logs the action."""
-        if self.only is not None and log_type not in self.only:
+        if (
+            self.problems_to_report is not None
+            and log_type not in self.problems_to_report
+        ):
             return
 
         if log_type == ValidationProblem.MissingUnit and value in (

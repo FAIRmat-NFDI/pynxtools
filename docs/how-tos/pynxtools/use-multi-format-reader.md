@@ -266,10 +266,10 @@ The `set_config_file` method is already built into `MultiFormatReader` — the `
 You can check the config file before you have any data:
 
 ```console
-pynx validate-config config_file.json --nxdl NXsimple
+pynx convert validate-config config_file.json --nxdl NXsimple
 ```
 
-This reports keys that do not fit `NXsimple`, values with an unknown prefix (e.g. `@attr:` instead of `@attrs:`), and links to keys that are not in the config file. Keys that are not in the application definition are allowed in NeXus, but they are reported too. Add `--ignore-undocumented` to leave them out.
+This reports keys that do not fit `NXsimple`, values with an unknown prefix (e.g. `@attr:` instead of `@attrs:`), and links to keys that are not in the config file. Keys that are not in the application definition are allowed in NeXus, but they are reported too. Add `--ignore-undocumented` to leave them out. Add `--reader` with the name of your reader to also allow its own prefixes and to check that your reader supports `NXsimple`.
 
 ## Filling the template from the read-in data
 
