@@ -540,7 +540,7 @@ def test_nexus_v2_multi_entry_file(multi_entry_nxs, multi_entries, parse_v2):
     assert isinstance(archive.data, Root)
     assert archive.data.file_name == "multi_entry.nxs"
     assert archive.data.m_entry_paths == sorted(multi_entries)
-    assert "Arpes" in archive.results.eln.methods
+    assert archive.results.eln.methods == ["Arpes"]
 
     assert sorted(child_archives) == sorted(multi_entries)
     for name, (title, definition) in multi_entries.items():

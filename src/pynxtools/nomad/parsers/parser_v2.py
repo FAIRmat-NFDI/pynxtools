@@ -1274,7 +1274,7 @@ class NexusParserV2(MatchingParser):
         self._create_root_entry(
             archive,
             entry_names,
-            entry_definitions,
+            list(entry_archive_map.values()),
             nxs_fname,
         )
         # Chemical formula normalization across all NXentry archives
@@ -1307,7 +1307,7 @@ class NexusParserV2(MatchingParser):
         self,
         root_archive: EntryArchive,
         entry_names: list[str],
-        entry_definitions: dict[str, str | None],
+        entry_archives: list[EntryArchive],
         nxs_fname: str,
     ) -> None:
         """Fill the entry for the file, which lists all its NXentry groups."""
@@ -1327,12 +1327,16 @@ class NexusParserV2(MatchingParser):
         root_archive.metadata.domain = "nexus"
         root_archive.metadata.readonly = True
 
-        # Populate results.eln.methods with unique application class names.
-        # Convert "NXxps" → "Xps" using the same nxdl_to_class_name() used by the generator.
-        from pynxtools.nomad.converters._mapping import nxdl_to_class_name
-
+        # The methods are the application classes of the parsed NXentry groups.
+        # An NXentry without a known application definition gets the generic
+        # Entry class and adds no method.
         methods = sorted(
-            {nxdl_to_class_name(d) for d in entry_definitions.values() if d is not None}
+            {
+                type(entry_archive.data).__name__
+                for entry_archive in entry_archives
+                if entry_archive.data is not None
+                and type(entry_archive.data) is not Entry
+            }
         )
         if methods:
             if root_archive.results is None:
