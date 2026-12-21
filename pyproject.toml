@@ -84,6 +84,7 @@ docs = [
     "mkdocs-macros-plugin",
     "mkdocs-click",
     "markdown-include",
+    "mkdocs-glightbox",
 ]
 dev = [
     "mypy",
