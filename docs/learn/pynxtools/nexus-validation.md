@@ -39,7 +39,7 @@ During data conversion, the validation shows all warnings and info messages, wit
 
 Since the validation is performed during the conversion, it is possible to automatically correct the data: as a convenience feature, any instance data that produces invalid files (e.g., when an HDF5 field would be named the same as a group in the NeXus definitions) are removed before writing the files. In addition, values with the wrong data type are converted, as long as nothing gets lost. This happens without a message.
 
-Each field in a NeXus definition has a data type, such as `NX_FLOAT` for a decimal number or `NX_CHAR` for text. If your value has a different type, it is converted like this:
+Each field in a NeXus definition has a data type, such as `NX_FLOAT` for a decimal number or `NX_CHAR` for text. If the given value has a different type than the one defined in the NeXus definition, it is converted like this:
 
 | Type of the field     | Your value   | Written to the file |
 | --------------------- | ------------ | ------------------- |
@@ -50,13 +50,16 @@ Each field in a NeXus definition has a data type, such as `NX_FLOAT` for a decim
 | `NX_INT`              | `["1", "2"]` | `[1, 2]`            |
 | `NX_NUMBER`           | `"2.5"`      | `2.5`               |
 | `NX_BOOLEAN`          | `"true"`     | `True`              |
+| `NX_BOOLEAN`          | `"0"`        | `False`             |
 | `NX_CHAR`             | `1000679`    | `"1000679"`         |
 
 If a value can't be converted without losing something, it is written as it is, and you get a warning. For example:
 
 - `"2.5"` stays text for an `NX_INT` field, because a whole number can't hold the `.5`.
-- `"0.12345678901234567"` stays text for an `NX_FLOAT` field, because a float keeps only 15 digits.
-- `9007199254740993` stays a whole number for an `NX_FLOAT` field, because the float would lose the last digit. This applies to all whole numbers larger than 2^53.
+- `"0.12345678901234567"` stays text for an `NX_FLOAT` field, because a float can't hold all these digits. In the same way, `"1e400"` (too large) and `"1e-400"` (would become 0) stay text.
+- `9007199254740993` stays a whole number for an `NX_FLOAT` field, because the float would lose the last digit. In a numpy array, every whole number larger than 2^53 stays as it is, because checking each number would be slow.
+- `"9223372036854775808"` stays text for an `NX_INT` field, because it is too large for a 64-bit integer.
+- `True` stays a bool for an `NX_FLOAT` field.
 - Text that is not a number, such as `"abc"`, stays text.
 
 Values are only converted during the data conversion. `pynx validate` checks an existing file as it is, and converts nothing.

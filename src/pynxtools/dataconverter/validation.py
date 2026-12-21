@@ -29,12 +29,13 @@ from pynxtools.dataconverter.helpers import (
     collector,
     convert_data_dict_path_to_hdf5_path,
     convert_nexus_to_caps,
+    convert_to_nxdl_type,
     decode_if_bytes,
     get_custom_attr_path,
-    is_valid_data_field,
-    is_valid_data_field_hdf,
     is_valid_enum,
     is_valid_enum_hdf,
+    is_valid_for_nxdl_type,
+    is_valid_for_nxdl_type_hdf,
     path_in_data_dict,
     split_class_and_name_of,
 )
@@ -759,7 +760,7 @@ class ValidationVisitor(NexusVisitor):
             # NXcollection found in parents, stop checking
             return
 
-        is_valid_data_field_hdf(
+        is_valid_for_nxdl_type_hdf(
             dataset,
             node.dtype,
             full_path,
@@ -873,11 +874,10 @@ class ValidationVisitor(NexusVisitor):
 
             attr_data = decode_if_bytes(attrs.get(attr_name))
 
-            is_valid_data_field(
+            is_valid_for_nxdl_type(
                 attr_data,
                 node.dtype,
                 full_path,
-                convert=False,
             )
 
             is_valid_enum(
@@ -1521,11 +1521,8 @@ def validate_dict_against(
 
             # Check general validity - for a link, `mapping` must keep the original
             # {"link": ...} entry, not the resolved value used for this check.
-            checked_value = is_valid_data_field(
-                variant_value,
-                node.dtype,
-                variant_path,
-            )
+            checked_value = convert_to_nxdl_type(variant_value, node.dtype)
+            is_valid_for_nxdl_type(checked_value, node.dtype, variant_path)
             if not is_link_value:
                 mapping[variant_path] = checked_value
             is_valid_enum(
@@ -1609,13 +1606,13 @@ def validate_dict_against(
             variant_path = remove_from_not_visited(
                 f"{prev_path}/{variant if variant.startswith('@') else f'@{variant}'}"
             )
-            mapping[variant_path] = is_valid_data_field(
+            mapping[variant_path] = convert_to_nxdl_type(
                 mapping[
                     f"{prev_path}/{variant if variant.startswith('@') else f'@{variant}'}"
                 ],
                 node.dtype,
-                variant_path,
             )
+            is_valid_for_nxdl_type(mapping[variant_path], node.dtype, variant_path)
             is_valid_enum(
                 mapping[variant_path],
                 node.items,
@@ -1846,11 +1843,10 @@ def validate_dict_against(
                     )
                     keys_to_remove.append(key)
                     return False
-                resolved_link[key] = is_valid_data_field(
-                    resolved_link[key],
-                    node.dtype,
-                    key,
+                resolved_link[key] = convert_to_nxdl_type(
+                    resolved_link[key], node.dtype
                 )
+                is_valid_for_nxdl_type(resolved_link[key], node.dtype, key)
                 is_valid_enum(
                     resolved_link[key],
                     node.items,
@@ -1871,11 +1867,8 @@ def validate_dict_against(
         # We still do some further checks before returning.
 
         # Check general validity
-        mapping[key] = is_valid_data_field(
-            mapping[key],
-            node.dtype,
-            key,
-        )
+        mapping[key] = convert_to_nxdl_type(mapping[key], node.dtype)
+        is_valid_for_nxdl_type(mapping[key], node.dtype, key)
         is_valid_enum(
             mapping[key],
             node.items,

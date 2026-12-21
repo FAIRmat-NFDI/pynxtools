@@ -18,7 +18,7 @@ import pytest
 from pynxtools.dataconverter.helpers import (
     collector,
     convert_to_nxdl_type,
-    is_valid_data_field,
+    is_valid_for_nxdl_type,
 )
 from pynxtools.dataconverter.helpers import logger as pynx_logger
 
@@ -57,8 +57,12 @@ UNCHANGED = object()
         pytest.param("3", "NX_INT", 3, id="text-to-int"),
         pytest.param("-12", "NX_INT", -12, id="negative-text-to-int"),
         pytest.param("+3", "NX_INT", 3, id="plus-sign"),
+        pytest.param("9223372036854775807", "NX_INT", 2**63 - 1, id="largest-int64"),
         pytest.param(
-            "11111111111111111111", "NX_INT", 11111111111111111111, id="large-int"
+            "9223372036854775808", "NX_INT", UNCHANGED, id="too-large-for-int64"
+        ),
+        pytest.param(
+            "999999999999999999999999", "NX_NUMBER", UNCHANGED, id="too-large-number"
         ),
         pytest.param("7", "NX_POSINT", 7, id="text-to-posint"),
         pytest.param("3", "NX_NUMBER", 3, id="whole-number-text-to-number"),
@@ -82,6 +86,12 @@ UNCHANGED = object()
         pytest.param("1" * 5000, "NX_INT", UNCHANGED, id="too-many-digits-for-int"),
         pytest.param("1e400", "NX_FLOAT", UNCHANGED, id="too-large-for-float"),
         pytest.param("-1e400", "NX_NUMBER", UNCHANGED, id="too-small-for-float"),
+        pytest.param("1e-400", "NX_FLOAT", UNCHANGED, id="would-become-zero"),
+        pytest.param("0.1", "NX_FLOAT", 0.1, id="float-written-as-the-same-text"),
+        pytest.param("1e23", "NX_FLOAT", 1e23, id="large-float"),
+        pytest.param(
+            "1234567890123456", "NX_FLOAT", 1234567890123456.0, id="16-exact-digits"
+        ),
         pytest.param(
             "0.12345678901234567", "NX_FLOAT", UNCHANGED, id="too-many-digits-for-float"
         ),
@@ -120,6 +130,13 @@ UNCHANGED = object()
             UNCHANGED,
             id="number-too-large-for-int64",
         ),
+        pytest.param(
+            ["9007199254740993", "0.5"],
+            "NX_NUMBER",
+            UNCHANGED,
+            id="int-would-lose-digits-next-to-a-float",
+        ),
+        pytest.param([1.5, 2.5], "NX_INT", UNCHANGED, id="list-of-floats-for-int"),
         # A number becomes text.
         pytest.param(3000, "NX_CHAR", "3000", id="int-to-text"),
         pytest.param(2.5, "NX_CHAR", "2.5", id="float-to-text"),
@@ -131,7 +148,10 @@ UNCHANGED = object()
         # The text "true" or "false" becomes a bool.
         pytest.param("true", "NX_BOOLEAN", True, id="text-to-true"),
         pytest.param("False", "NX_BOOLEAN", False, id="text-to-false"),
+        pytest.param("1", "NX_BOOLEAN", True, id="text-one-to-true"),
+        pytest.param(" 0 ", "NX_BOOLEAN", False, id="text-zero-to-false"),
         pytest.param("yes", "NX_BOOLEAN", UNCHANGED, id="other-text-for-bool"),
+        pytest.param("2", "NX_BOOLEAN", UNCHANGED, id="other-number-text-for-bool"),
         pytest.param(1, "NX_BOOLEAN", UNCHANGED, id="number-for-bool"),
         # A whole number becomes a float, if no digit is lost.
         pytest.param(3, "NX_FLOAT", 3.0, id="int-to-float"),
@@ -142,6 +162,10 @@ UNCHANGED = object()
         ),
         pytest.param(2**53, "NX_FLOAT", float(2**53), id="largest-exact-int"),
         pytest.param(2**53 + 1, "NX_FLOAT", UNCHANGED, id="int-too-large-for-float"),
+        pytest.param(2**60, "NX_FLOAT", float(2**60), id="large-int-with-exact-float"),
+        pytest.param(True, "NX_FLOAT", UNCHANGED, id="bool-for-float"),
+        pytest.param([True, 2], "NX_FLOAT", UNCHANGED, id="list-with-a-bool-for-float"),
+        pytest.param(2.5, "NX_FLOAT", UNCHANGED, id="already-the-right-type"),
         pytest.param(
             [1, 2**53 + 1], "NX_FLOAT", UNCHANGED, id="list-with-a-too-large-int"
         ),
@@ -158,7 +182,7 @@ UNCHANGED = object()
         # Other values and other NeXus types are never converted.
         pytest.param(b"3", "NX_INT", UNCHANGED, id="bytes"),
         pytest.param(None, "NX_INT", UNCHANGED, id="none"),
-        pytest.param({"a": "1"}, "NX_INT", UNCHANGED, id="dict"),
+        pytest.param({"link": "/entry/x"}, "NX_INT", UNCHANGED, id="link"),
         pytest.param("3", "NX_UINT", UNCHANGED, id="other-nexus-type"),
         pytest.param("2026-12-10", "NX_DATE_TIME", UNCHANGED, id="date"),
     ],
@@ -182,27 +206,38 @@ def test_convert_to_nxdl_type(value, nxdl_type, expected):
     assert type(result) is type(expected)
 
 
+def test_compressed_value_is_converted():
+    """The value inside a compressed value is converted, too."""
+    value = {"compress": ["1", "2"], "strength": 3}
+
+    result = convert_to_nxdl_type(value, "NX_INT")
+
+    np.testing.assert_equal(result["compress"], [1, 2])
+    assert result["strength"] == 3
+
+
 @pytest.mark.parametrize(
     "value, nxdl_type, expected, warns",
     [
         pytest.param("1E+9", "NX_FLOAT", 1e9, False, id="converted-without-warning"),
         pytest.param("abc", "NX_FLOAT", "abc", True, id="not-converted-with-warning"),
         pytest.param("-5", "NX_POSINT", -5, True, id="negative-text-for-posint"),
+        pytest.param("0", "NX_POSINT", 0, True, id="zero-text-for-posint"),
     ],
 )
-def test_validation_writes_the_converted_value(
-    pynx_caplog, value, nxdl_type, expected, warns
-):
+def test_conversion_before_the_check(pynx_caplog, value, nxdl_type, expected, warns):
     """
-    The validation returns the converted value, which is then written.
+    During a conversion, a value is converted first and then checked.
 
     A warning comes only if the value cannot be converted, or if it is
     still wrong after converting. Example: "-5" becomes -5, but NX_POSINT
     needs a positive number.
     """
-    result = is_valid_data_field(value, nxdl_type, "/ENTRY[entry]/value")
+    converted = convert_to_nxdl_type(value, nxdl_type)
+    valid = is_valid_for_nxdl_type(converted, nxdl_type, "/ENTRY[entry]/value")
 
-    assert result == expected
+    assert converted == expected
+    assert valid is not warns
     warnings = [r for r in pynx_caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == (1 if warns else 0)
 
@@ -216,14 +251,15 @@ def test_validation_writes_the_converted_value(
         pytest.param(3000, "NX_CHAR", id="number-for-text"),
     ],
 )
-def test_existing_file_is_not_converted(pynx_caplog, value, nxdl_type):
+def test_check_does_not_convert(pynx_caplog, value, nxdl_type):
     """
-    When an existing file is checked, nothing is converted.
+    The check alone never changes a value.
 
-    The value has the wrong type in the file, so the check warns about it.
+    This is how an existing file is checked: the value has the wrong type
+    in the file, so the check warns about it.
     """
-    result = is_valid_data_field(value, nxdl_type, "/ENTRY[entry]/value", convert=False)
+    valid = is_valid_for_nxdl_type(value, nxdl_type, "/ENTRY[entry]/value")
 
-    assert result is value
+    assert valid is False
     warnings = [r for r in pynx_caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1

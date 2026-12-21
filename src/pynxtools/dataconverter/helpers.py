@@ -12,6 +12,7 @@ import os
 import re
 from collections.abc import Mapping, MutableMapping, Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import Enum, auto
 from functools import cache
 from typing import Any, Literal, Optional, Union, cast
@@ -921,18 +922,19 @@ def is_positive_int_hdf(hdf_node: h5py.Dataset) -> bool:
 def convert_str_to_bool_safe(value: str) -> bool | None:
     """Only returns True or False if someone mistakenly adds quotation marks but mean a bool.
 
-    For everything else it raises a ValueError.
+    "true" and "1" give True, "false" and "0" give False, in any case and
+    with spaces around. For everything else it raises a ValueError.
     """
-    if value.lower() == "true":
+    if value.strip().lower() in ("true", "1"):
         return True
-    if value.lower() == "false":
+    if value.strip().lower() in ("false", "0"):
         return False
     raise ValueError(f"Could not interpret string '{value}' as boolean.")
 
 
 #: Text that is a whole number, e.g. "3" or "-12".
 #: re.ASCII: only the digits 0 to 9 count, not digits of other scripts.
-WHOLE_NUMBER = re.compile(r"[+-]?\d+", re.ASCII)
+INTEGER = re.compile(r"[+-]?\d+", re.ASCII)
 
 #: Text that is any number, e.g. "2.5", "1E+9", "nan" or "-inf".
 NUMBER = re.compile(
@@ -940,10 +942,12 @@ NUMBER = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 
-#: A float keeps 15 digits exactly. A text with more digits would lose some.
-MAX_FLOAT_DIGITS = 15
+#: The smallest and largest whole number that fits into a 64-bit integer,
+#: the largest integer type that HDF5 files normally use.
+INT64 = np.iinfo(np.int64)
 
-#: Whole numbers up to 2**53 become a float without losing any digit.
+#: Every whole number up to 2**53 becomes a float without losing a digit.
+#: Arrays use this limit, because checking every number would be slow.
 MAX_EXACT_INT = 2**53
 
 
@@ -952,46 +956,65 @@ def text_to_number(text: str, nxdl_type: str) -> int | float | None:
     Read a number from a text, for the NeXus type ``nxdl_type``.
 
     Returns None if the text is not a number of that type, or if the
-    number would lose digits. Examples: "3" gives 3 for NX_INT and 3.0 for
+    number would change. Examples: "3" gives 3 for NX_INT and 3.0 for
     NX_FLOAT. "2.5" gives 2.5 for NX_FLOAT, but None for NX_INT, because
     2.5 is not a whole number. "0.12345678901234567" gives None for
-    NX_FLOAT, because a float keeps only 15 digits.
+    NX_FLOAT, because a float can't hold all these digits.
     """
     text = text.strip()
-    if nxdl_type != "NX_FLOAT" and WHOLE_NUMBER.fullmatch(text):
+    if nxdl_type != "NX_FLOAT" and INTEGER.fullmatch(text):
         try:
-            return int(text)
+            whole_number = int(text)
         except ValueError:
             # Python refuses texts with more than 4300 digits.
             return None
-    if nxdl_type in ("NX_FLOAT", "NX_NUMBER") and NUMBER.fullmatch(text):
-        # Count the digits before the exponent, without leading and
-        # trailing zeros: "0.0250" has 2 digits, "1.5e3" has 2.
-        digits = re.sub(r"\D", "", re.split("[eE]", text)[0]).strip("0")
-        if len(digits) > MAX_FLOAT_DIGITS:
+        if not INT64.min <= whole_number <= INT64.max:
+            # Too large for a 64-bit integer.
             return None
-        number = float(text)
-        # "1e400" is too large for a float and would become inf.
-        if np.isinf(number) and "inf" not in text.lower():
-            return None
+        return whole_number
+    if nxdl_type not in ("NX_FLOAT", "NX_NUMBER") or not NUMBER.fullmatch(text):
+        return None
+    number = float(text)
+    if text.lower().lstrip("+-") in ("nan", "inf", "infinity"):
         return number
-    return None
+    # Check that the float has exactly the value of the text. This is not
+    # the case for "0.12345678901234567" (too many digits), "1e400"
+    # (too large, would become inf) or "1e-400" (too small, would become 0).
+    # The float of "0.1" is written as 0.1 again, so it counts as exact.
+    if not np.isfinite(number) or Decimal(repr(number)) != Decimal(text):
+        return None
+    return number
+
+
+def int_to_float(value: int | np.integer) -> float:
+    """
+    Turn a whole number into a float, if the float has exactly the same value.
+
+    Raises an OverflowError otherwise. Example: 2**53 + 1 would become
+    2**53, so it raises. 2**60 has an exact float, so it works.
+    """
+    number = float(value)
+    if int(number) != int(value):
+        raise OverflowError
+    return number
 
 
 def convert_int_to_float(value):
     """
     Converts whole numbers to float, also in lists, tuples, sets and arrays.
 
-    The value stays as it is if one of its whole numbers is larger than
-    2**53, because the float would lose digits. Example: 2**53 + 1 would
-    become 2**53.
+    The value stays as it is if a whole number would change as a float.
+    Example: 2**53 + 1 would become 2**53. In numpy arrays, every array
+    with a number larger than 2**53 stays as it is. A value with True or
+    False in it also stays as it is.
     """
 
     def to_float(value):
+        if isinstance(value, bool | np.bool_):
+            # True and False are not numbers here: keep the whole value.
+            raise ValueError
         if isinstance(value, int | np.integer):
-            if abs(int(value)) > MAX_EXACT_INT:
-                raise OverflowError
-            return float(value)
+            return int_to_float(value)
         if isinstance(value, list):
             return [to_float(v) for v in value]
         if isinstance(value, tuple):
@@ -1008,7 +1031,7 @@ def convert_int_to_float(value):
 
     try:
         return to_float(value)
-    except OverflowError:
+    except (OverflowError, ValueError):
         return value
 
 
@@ -1035,10 +1058,25 @@ def convert_to_nxdl_type(value: Any, nxdl_type: str) -> Any:
       e.g. "1E+9" becomes 1e9. This also works for lists and arrays.
     - A number becomes text for NX_CHAR, e.g. 3000 becomes "3000".
 
-    A value that cannot be converted without losing something is returned
-    as it is, so that the validation can warn about it. Examples: "abc"
-    for NX_FLOAT, or "2.5" for NX_INT.
+    A value that already has the right type is returned as it is. So is a
+    value that cannot be converted without losing something, so that the
+    validation can warn about it. Examples: "abc" for NX_FLOAT, or "2.5"
+    for NX_INT.
     """
+    if isinstance(value, dict):
+        # A compressed value: convert the value inside. Other dicts are links.
+        if "compress" in value:
+            value["compress"] = convert_to_nxdl_type(value["compress"], nxdl_type)
+        return value
+    accepted_types = NEXUS_TO_PYTHON_DATA_TYPES.get(nxdl_type)
+    if accepted_types is None:
+        return value
+    try:
+        if is_valid_data_type(value, accepted_types):
+            return value
+    except ValueError:
+        # Rows of different lengths, e.g. [["1"], ["2", "3"]]: not converted.
+        return value
     if nxdl_type == "NX_BOOLEAN":
         if isinstance(value, str):
             try:
@@ -1058,15 +1096,13 @@ def convert_to_nxdl_type(value: Any, nxdl_type: str) -> Any:
     if isinstance(value, str):
         number = text_to_number(value, nxdl_type)
         return value if number is None else number
-    if not isinstance(value, list | tuple | np.ndarray):
+    if not may_hold_text(value):
         return value
     # A list or array: convert each text in it. Numbers stay as they are.
-    try:
-        array = np.asarray(value)
-    except ValueError:
-        # Rows of different lengths, e.g. [["1"], ["2", "3"]].
-        return value
-    if array.dtype.kind not in "UO":
+    # dtype=object keeps each item as it is: without it, numpy would turn
+    # ["1", 2] into ["1", "2"] before we look at the items.
+    array = np.asarray(value, dtype=object)
+    if array.size == 0:
         return value
     numbers = []
     for item in array.flat:
@@ -1087,6 +1123,13 @@ def convert_to_nxdl_type(value: Any, nxdl_type: str) -> Any:
     # numpy then makes an unsigned or a Python object array: keep the value.
     if result.dtype.kind not in "if":
         return value
+    if result.dtype.kind == "f":
+        # numpy turns all numbers into floats if one of them is a float.
+        # Keep the value if a whole number changes by that, e.g.
+        # ["9007199254740993", "0.5"] would lose the last digit.
+        for item, number in zip(numbers, result):
+            if isinstance(item, int | np.integer) and int(number) != int(item):
+                return value
     return result.reshape(array.shape)
 
 
@@ -1150,72 +1193,63 @@ def convert_quantities(data: MutableMapping[str, Any]) -> None:
         data[units_key] = target_unit if target_unit is not None else str(value.units)
 
 
-def is_valid_data_field(
-    value: Any, nxdl_type: str, path: str, convert: bool = True
-) -> Any:
+def is_valid_for_nxdl_type(value: Any, nxdl_type: str, path: str) -> bool:
     """
-    Check whether a value fits the NeXus type of its field.
+    Check whether the value of a field or attribute fits its NeXus type.
 
-    With ``convert=True`` (during a conversion), a value of the wrong type
-    is first converted, if nothing is lost (see ``convert_to_nxdl_type``).
-    The function returns the value that should be written. When an existing
-    file is checked, nothing is converted (``convert=False``).
+    Each problem is logged as a warning. Returns True if there is none.
+    The value is not changed: during a conversion, ``convert_to_nxdl_type``
+    is called before, so that a value of the wrong type is converted first.
     """
+    valid = True
 
-    def validate_data_value(value: Any, nxdl_type: str, path: str) -> Any:
-        """Check one value, and convert it if it has the wrong type."""
+    def report(*args) -> None:
+        """Log a problem and remember that the value is not valid."""
+        nonlocal valid
+        valid = False
+        collector.collect_and_log(path, *args)
+
+    def validate_data_value(value: Any) -> None:
+        """Check one value."""
         accepted_types = NEXUS_TO_PYTHON_DATA_TYPES[nxdl_type]
 
         # Do not count other dicts as they represent a link value
-        if not isinstance(value, dict):
-            if not is_valid_data_type(value, accepted_types):
-                if convert:
-                    # Example: the text "1E+9" for NX_FLOAT becomes 1e9.
-                    value = convert_to_nxdl_type(value, nxdl_type)
-                if not is_valid_data_type(value, accepted_types):
-                    collector.collect_and_log(
-                        path, ValidationProblem.InvalidType, accepted_types, nxdl_type
-                    )
+        if not isinstance(value, dict) and not is_valid_data_type(
+            value, accepted_types
+        ):
+            report(ValidationProblem.InvalidType, accepted_types, nxdl_type)
 
         # Type-specific validation
         if nxdl_type == "NX_POSINT" and not is_positive_int(value):
-            collector.collect_and_log(path, ValidationProblem.IsNotPosInt, value)
+            report(ValidationProblem.IsNotPosInt, value)
 
         if nxdl_type in ("ISO8601", "NX_DATE_TIME"):
             results = ISO8601.search(decode_if_bytes(value))
             if results is None:
-                collector.collect_and_log(
-                    path, ValidationProblem.InvalidDatetime, value
-                )
-
-        return value
+                report(ValidationProblem.InvalidDatetime, value)
 
     if isinstance(value, dict) and "compress" in value:
-        compressed_value = value["compress"]
         if "filter" in value:
             if not is_valid_compression_filter(value["filter"]):
-                collector.collect_and_log(
-                    path, ValidationProblem.InvalidCompressionFilter, value
-                )
+                report(ValidationProblem.InvalidCompressionFilter, value)
         if "strength" in value:
             if not is_valid_compression_strength(value["strength"]):
-                collector.collect_and_log(
-                    path, ValidationProblem.InvalidCompressionStrength, value
-                )
+                report(ValidationProblem.InvalidCompressionStrength, value)
             elif value["strength"] == 0:
+                # Only a note: the value is written without compression.
                 collector.collect_and_log(
                     path, ValidationProblem.CompressionStrengthZero, value
                 )
 
         # Apply standard validation to compressed value
-        value["compress"] = validate_data_value(compressed_value, nxdl_type, path)
+        validate_data_value(value["compress"])
+    else:
+        validate_data_value(value)
 
-        return value
-
-    return validate_data_value(value, nxdl_type, path)
+    return valid
 
 
-def is_valid_data_field_hdf(hdf_node: h5py.Dataset, nxdl_type: str, path: str):
+def is_valid_for_nxdl_type_hdf(hdf_node: h5py.Dataset, nxdl_type: str, path: str):
     """Checks whether value of hdf_node is valid according to the type defined in the NXDL."""
     # validating i.e. reading only not converting !
     accepted_types = NEXUS_TO_PYTHON_DATA_TYPES[nxdl_type]
