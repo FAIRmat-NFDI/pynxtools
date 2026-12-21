@@ -6,13 +6,11 @@
 
 """Tests for MultiFormatReader picking parsers through the ParserRegistry."""
 
-import logging
 import os
 from typing import ClassVar, Literal
 
 import pytest
 
-from pynxtools import logger as pynx_logger
 from pynxtools.dataconverter.readers.multi.reader import MultiFormatReader
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
@@ -157,22 +155,6 @@ class ExtensionReader(MultiFormatReader):
         """Note the file as handled by the ``.mtex.h5`` handler."""
         self.handled.append(f"mtex:{os.path.basename(file_path)}")
         return {}
-
-
-@pytest.fixture
-def pynx_caplog(caplog):
-    """
-    Like ``caplog``, but it also catches the messages of the pynxtools logger.
-
-    The pynxtools logger does not pass its messages on to the root logger,
-    so the normal ``caplog`` might miss them.
-    """
-    pynx_logger.addHandler(caplog.handler)
-    caplog.set_level(logging.INFO, logger="pynxtools")
-    try:
-        yield caplog
-    finally:
-        pynx_logger.removeHandler(caplog.handler)
 
 
 # Special file contents for make_files.
