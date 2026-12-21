@@ -218,7 +218,7 @@ Note that in order to use a `link_callback` (see below), `create_link_dict` must
 
 ### Config files in an older format
 
-Some readers, such as pynxtools-spm, still use an older config format. In that format, the config file is nested: groups contain other groups, and each field says where its value comes from with `raw_path`.
+Some readers, such as pynxtools-spm and pynxtools-em, still use an older config format. In the format of pynxtools-spm, the config file is nested: groups contain other groups, and each field says where its value comes from with `raw_path`.
 
 You can turn such a file into a normal config file with `convert_nested_config`:
 
@@ -259,6 +259,47 @@ Two more things to know:
 
 - A fixed value that starts with `@` or `!` is also listed in the notes, because the MultiFormatReader reads such values in a special way.
 - A link is always written, even if its target ends up empty. The old reader only wrote the link if the target had a value.
+
+pynxtools-em uses a different older format. Its config files are Python dicts: `prefix_trg` is the start of each key in the template, `prefix_src` is the start of each place in the read data, and lists such as `use` and `map_to_f8` say which values go where. You can turn a list of such dicts into one normal config file with `convert_functor_configs`:
+
+```python
+from pynxtools.dataconverter.readers.multi.legacy_configs import convert_functor_configs
+
+config, notes = convert_functor_configs([CONFIG_1, CONFIG_2], prefix="@attrs")
+```
+
+For example, this dict:
+
+```python
+{
+    "prefix_trg": "/ENTRY[entry*]/measurement/instrument",
+    "prefix_src": "",
+    "use": [("fabrication/vendor", "FEI")],
+    "map_to_f8": [("voltage", ureg.volt, "EBeam/HV", ureg.kilovolt)],
+}
+```
+
+becomes:
+
+```json
+"/ENTRY/measurement/instrument/fabrication/vendor": "FEI",
+"/ENTRY/measurement/instrument/voltage": "@formula:convert_units(${@attrs:EBeam/HV}, 'kilovolt', 'volt')",
+"/ENTRY/measurement/instrument/voltage/@units": "volt"
+```
+
+The fixed value from `use` is written as it is. The voltage is read from `EBeam/HV` in kilovolt and converted to volt, so the new config file uses a formula for it. If the unit in the data and the unit in the file are the same, no formula is needed: the value is a normal lookup such as `"@attrs:EBeam/HV"`, and the unit goes to `@units`. The type in `map_to_f8`, `map_to_str` and so on is left out, because the validation already converts each value to the type that the NeXus definition asks for.
+
+Some entries read more than one place. A list of places, such as `["X", "Y", "Z"]` for a position, becomes a formula that puts the values into one array: `"@formula:[${@attrs:X}, ${@attrs:Y}, ${@attrs:Z}]"`. An entry can also read its unit from the data, e.g. `("voltage", ureg.volt, "HV/value", "HV/unit")`. This becomes `"@formula:convert_units(${@attrs:HV/value}, ${@attrs:HV/unit}, 'volt')"`.
+
+The old reader sets a key again each time it finds a value, so the last value it finds wins. The MultiFormatReader works the other way round: in a list of choices, the first value it finds wins. That is why a list in `prefix_src`, or the same key in two entries, becomes a list of choices with the last one first.
+
+In the old format, every `*` is replaced by a number while the reader runs. `ENTRY[entry*]` becomes `ENTRY`, because the MultiFormatReader fills `/ENTRY/` once for each entry anyway. One more `*`, as in `eventID[event*]`, stays in the key, and the place in the data gets `*/` in front, e.g. `"@attrs:*/EBeam/HV"`. The MultiFormatReader then fills one key for each name it finds and puts the same name in both places, so the reader can tell which event a value belongs to.
+
+A few parts cannot be written in the new format, so they are left out and listed in `notes`. These are time stamps (`unix_to_iso8601`), texts that the old reader joins with `", "`, and keys with two more `*`, or with a `*` both in the key and in the place in the data. As with the nested format, the reader still has to fill these parts in its Python code, so nothing is lost. Always read the notes before you use the new config file.
+
+!!! warning
+
+    Like `convert_nested_config`, `convert_functor_configs` is only there to move the plugins to the MultiFormatReader. It will be removed once pynxtools-em uses the MultiFormatReader.
 
 ## Data post processing
 

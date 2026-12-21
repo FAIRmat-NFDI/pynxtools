@@ -6,7 +6,7 @@
 
 """Turn config files in older formats into config files of the MultiFormatReader.
 
-Some readers (e.g. pynxtools-spm) still use their own config format. The
+Some readers (e.g. pynxtools-spm and pynxtools-em) still use their own config format. The
 functions here turn such a config into a normal MultiFormatReader config.
 They also return notes: one sentence for each part that could not be
 turned into config keys, because the reader fills it in Python. A person
@@ -27,6 +27,9 @@ LINK = "@default_link:"
 
 #: The prefixes that can be put before a place in the read data.
 PREFIXES = ("@attrs", "@data", "@eln")
+
+#: The units that pynxtools-em uses to say that no unit is written.
+NO_UNIT = ("nx_unitless", "nx_dimensionless", "nx_any")
 
 
 def convert_nested_config(
@@ -214,3 +217,240 @@ def find_link_target(target: str, config: dict[str, Any]) -> str | None:
         if match := re.match(rf"{pattern}(?=/|$)", key):
             return match.group()
     return None
+
+
+def convert_functor_configs(
+    configs: list[dict[str, Any]], prefix: str = "@attrs"
+) -> tuple[dict[str, Any], list[str]]:
+    """Turn the config dicts of pynxtools-em into one flat config.
+
+    Each dict has these keys:
+
+    - ``"prefix_trg"``: the start of each key, e.g. ``"/ENTRY[entry*]/measurement"``.
+    - ``"prefix_src"``: the start of each place in the read data, or a list
+      of such starts (the last one that has a value is used).
+    - ``"use"``: fixed values, e.g. ``("fabrication/vendor", "FEI")``.
+    - ``"map"`` and ``"map_to_<type>"``, e.g. ``"map_to_f8"``: values from
+      the read data. The type is left out, because the validation converts
+      each value to the type of the NeXus definition. An entry is one of:
+
+      - ``"name"``: the same name in the key and in the read data.
+      - ``("name", "place")`` or ``("name", ["place 1", "place 2"])``.
+      - ``("name", unit, "place")``: the value is written in ``unit``.
+      - ``("name", unit, "place", unit of the place)``: the value is
+        converted from the unit of the place to ``unit``.
+      - ``("name", unit, "place", "place of the unit")``: the same, but the
+        unit of the place is read from the data, too.
+
+    ``ENTRY[entry*]`` becomes ``ENTRY``, so the MultiFormatReader fills one
+    key for each entry. One more ``*`` in a key, e.g. ``eventID[event*]``,
+    stays: the reader then fills one key for each name it finds, and the
+    name is put before the place, e.g. ``"@attrs:*/EBeam/WD"``. A key with
+    two more ``*`` is left out.
+
+    Returns the flat config and the notes. Raises ValueError for a prefix
+    that is not ``"@attrs"``, ``"@data"`` or ``"@eln"``, or for a dict
+    without ``"prefix_trg"`` or ``"prefix_src"``.
+    """
+    if prefix not in PREFIXES:
+        raise ValueError(f"The prefix must be one of {PREFIXES}, not {prefix!r}.")
+    # The values for each key, in the order in which pynxtools-em sets them.
+    found: dict[str, list[Any]] = {}
+    notes: list[str] = []
+
+    def add(key: str, value: Any, unit: str | None = None) -> None:
+        found.setdefault(key, []).append(value)
+        if unit is not None:
+            found.setdefault(f"{key}/@units", []).append(unit)
+
+    for old in configs:
+        target = old.get("prefix_trg")
+        sources = old.get("prefix_src")
+        if isinstance(sources, str):
+            sources = [sources]
+        if not isinstance(target, str) or not (
+            isinstance(sources, list) and all(isinstance(s, str) for s in sources)
+        ):
+            raise ValueError(
+                "Each config needs a text for prefix_trg and a text or a list "
+                f"of texts for prefix_src, not {old!r}."
+            )
+        # pynxtools-em goes through all lists once for each source.
+        for number, source in enumerate(sources):
+            # Notes only once, not again for each source.
+            note = notes.append if number == 0 else lambda text: None
+            for functor, entries in old.items():
+                if functor in ("prefix_trg", "prefix_src"):
+                    continue
+                if functor == "use":
+                    for entry in entries:
+                        convert_use(entry, target, add, note)
+                elif functor == "map" or functor.startswith("map_to_"):
+                    for entry in entries:
+                        convert_map(entry, functor, target, source, prefix, add, note)
+                else:
+                    where = target.replace("/ENTRY[entry*]", "/ENTRY", 1)
+                    note(f"{where}: {functor} is left out: it is filled in Python.")
+
+    config: dict[str, Any] = {}
+    for key, values in found.items():
+        value = last_found_first(values, key, notes)
+        if value is not None:
+            config[key] = value
+    return config, notes
+
+
+def functor_key(target: str, name: str, note: Callable[[str], None]) -> str | None:
+    """Make the config key for ``name``, or None if it has too many ``*``."""
+    key = f"{target}/{name}"
+    if key.startswith("/ENTRY[entry*]/"):
+        key = "/ENTRY/" + key.removeprefix("/ENTRY[entry*]/")
+    if key.count("*") > 1:
+        note(f"{key} is left out: it has more than one * besides the entry.")
+        return None
+    return key
+
+
+def unit_text(unit: Any) -> str | None:
+    """Write a unit as text, e.g. "meter", or None if no unit is written."""
+    text = str(unit)
+    return None if text in NO_UNIT else text
+
+
+def convert_use(
+    entry: Any,
+    target: str,
+    add: Callable[..., None],
+    note: Callable[[str], None],
+) -> None:
+    """Turn an entry of ``"use"``, e.g. ``("fabrication/vendor", "FEI")``."""
+    if not (isinstance(entry, tuple) and len(entry) == 2 and isinstance(entry[0], str)):
+        note(f"{target}: {entry!r} in use is left out: it is not understood.")
+        return
+    key = functor_key(target, entry[0], note)
+    value = entry[1]
+    if key is None or value is None or (isinstance(value, str) and not value):
+        return
+    if isinstance(value, (str, bool, int, float)):
+        if isinstance(value, str) and value.startswith(("@", "!")):
+            note(
+                f"{key}: check the fixed value {value!r}, because the "
+                "MultiFormatReader reads a value that starts with @ or ! in its own way."
+            )
+        add(key, value)
+    elif hasattr(value, "magnitude") and hasattr(value, "units"):
+        # A fixed value with a unit, e.g. 1 meter.
+        add(key, value.magnitude, unit_text(value.units))
+    else:
+        note(f"{key} is left out: the fixed value {value!r} is not understood.")
+
+
+def convert_map(
+    entry: Any,
+    functor: str,
+    target: str,
+    source: str,
+    prefix: str,
+    add: Callable[..., None],
+    note: Callable[[str], None],
+) -> None:
+    """Turn an entry of ``"map"`` or ``"map_to_<type>"``, e.g. ``"map_to_f8"``."""
+    if isinstance(entry, str):
+        entry = (entry, entry)
+    if not (isinstance(entry, tuple) and isinstance(entry[0], str)):
+        note(f"{target}: {entry!r} is left out: it is not understood.")
+        return
+    key = functor_key(target, entry[0], note)
+    if key is None:
+        return
+    # With a "*" in the key, its name is put before the place.
+    star = "*/" if "*" in key else ""
+    places = [
+        place
+        for part in entry[1:]
+        for place in (part if isinstance(part, list) else [part])
+        if isinstance(place, str)
+    ]
+    if star and any("*" in f"{source}{place}" for place in places):
+        # The reader would put the name in place of this "*", too.
+        note(f"{key} is left out: the place in the data has a * as well.")
+        return
+
+    def lookup(place: str) -> str:
+        return f"{prefix}:{star}{source}{place}"
+
+    def values(places: str | list[str]) -> str:
+        # The places as they are used in a formula, e.g. ${@attrs:x}.
+        if isinstance(places, str):
+            return f"${{{lookup(places)}}}"
+        return "[" + ", ".join(f"${{{lookup(place)}}}" for place in places) + "]"
+
+    def is_places(part: Any) -> bool:
+        return isinstance(part, str) or (
+            isinstance(part, list)
+            and bool(part)
+            and all(isinstance(p, str) for p in part)
+        )
+
+    if len(entry) == 2 and isinstance(entry[1], str):
+        add(key, lookup(entry[1]))
+    elif len(entry) == 2 and is_places(entry[1]) and functor in ("map", "map_to_str"):
+        # pynxtools-em joins texts with ", ", which a formula cannot do.
+        note(f"{key} is left out: it joins the values of {entry[1]} in Python.")
+    elif len(entry) == 2 and is_places(entry[1]):
+        add(key, f"@formula:{values(entry[1])}")
+    elif len(entry) == 3 and is_places(entry[2]) and not isinstance(entry[1], str):
+        place = entry[2]
+        add(
+            key,
+            lookup(place) if isinstance(place, str) else f"@formula:{values(place)}",
+            unit_text(entry[1]),
+        )
+    elif len(entry) == 4 and is_places(entry[2]) and not isinstance(entry[1], str):
+        unit, place, place_unit = unit_text(entry[1]), entry[2], entry[3]
+        if isinstance(place_unit, str):
+            # The unit of the place is in the read data, too.
+            if not isinstance(place, str) or unit is None:
+                note(f"{key} is left out: {entry!r} is not understood.")
+                return
+            formula = f"convert_units({values(place)}, {values(place_unit)}, '{unit}')"
+            add(key, f"@formula:{formula}", unit)
+        elif unit_text(place_unit) == unit:
+            add(
+                key,
+                lookup(place)
+                if isinstance(place, str)
+                else f"@formula:{values(place)}",
+                unit,
+            )
+        elif unit is None or unit_text(place_unit) is None:
+            note(f"{key} is left out: {entry!r} converts to or from no unit.")
+        else:
+            formula = f"convert_units({values(place)}, '{place_unit}', '{unit}')"
+            add(key, f"@formula:{formula}", unit)
+    else:
+        note(f"{key} is left out: {entry!r} is not understood.")
+
+
+def last_found_first(values: list[Any], key: str, notes: list[str]) -> Any:
+    """Turn the values that pynxtools-em sets for a key into one config value.
+
+    pynxtools-em sets a key again whenever it finds another value, so the
+    last value that is found wins. The MultiFormatReader uses the first
+    value it finds in a list, so the order is turned around. A fixed value
+    is always set, so the values before it never count.
+    """
+    choices: list[Any] = []
+    for value in reversed(values):
+        if not (isinstance(value, str) and value in choices):
+            choices.append(value)
+        if not (isinstance(value, str) and value.startswith("@")):
+            break
+    if len(choices) == 1:
+        return choices[0]
+    if key.endswith("/@units"):
+        notes.append(f"{key}: the units {choices} differ, so it is left out.")
+        return None
+    if not all(isinstance(choice, str) for choice in choices):
+        notes.append(f"{key}: the fixed value {choices[-1]!r} is written as text.")
+    return str([str(choice) for choice in choices])
