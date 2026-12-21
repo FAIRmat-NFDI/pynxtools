@@ -185,6 +185,11 @@ def resolve_special_keys(
         Separates the prefixes (denoted by "@") from the rest
         of the value.
 
+        Only a value that starts with "@" (or "!@") is a lookup.
+        Spaces before the "@" are allowed.
+        Any other text is kept as it is, also if it has an "@" inside,
+        e.g. the email "me@lab.de".
+
         Parameters
         ----------
         value : str
@@ -196,12 +201,10 @@ def resolve_special_keys(
             Tuple like (prefix, path).
 
         """
-        # Regex pattern to match @prefix:some_string
-        pattern = r"(@\w+)(?::(.*))?"
-        prefixes = re.findall(pattern, value)
-        if not prefixes:
+        found = re.fullmatch(r"\s*!?\s*(@\w+)(?::(.*))?", value, flags=re.DOTALL)
+        if found is None:
             return ("", value)
-        return prefixes[0]
+        return (found.group(1), found.group(2) or "")
 
     # Handle non-keyword values
     if not isinstance(value, str) or "@" not in str(value):
@@ -212,7 +215,7 @@ def resolve_special_keys(
 
     try:
         # Safely evaluate the string to a list
-        list_value = ast.literal_eval(value.lstrip("!"))
+        list_value = ast.literal_eval(value.lstrip().lstrip("!"))
         prefixes = [parse_config_value(v) for v in list_value]
     except (SyntaxError, ValueError):
         prefixes = [parse_config_value(value)]
@@ -227,7 +230,7 @@ def resolve_special_keys(
         if new_entry_dict[key] is not None:
             break
 
-    if value.startswith("!") and new_entry_dict[key] is None:
+    if value.lstrip().startswith("!") and new_entry_dict[key] is None:
         group_to_delete = key.rsplit("/", 1)[0]
         logger.info(
             f"Main element {key} not provided. "
