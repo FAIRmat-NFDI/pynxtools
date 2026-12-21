@@ -57,6 +57,22 @@ NexusType = Literal[
     "NX_UINT",
 ]
 
+# Types of fields that can hold a number.
+_NUMERIC_NEXUS_TYPES: frozenset[str] = frozenset(
+    {
+        "NX_CCOMPLEX",
+        "NX_CHAR_OR_NUMBER",
+        "NX_COMPLEX",
+        "NX_FLOAT",
+        "NX_INT",
+        "NX_NUMBER",
+        "NX_PCOMPLEX",
+        "NX_POSINT",
+        "NX_QUATERNION",
+        "NX_UINT",
+    }
+)
+
 NexusUnitCategory = Literal[
     "NX_ANGLE",
     "NX_ANY",
@@ -1678,6 +1694,15 @@ class NexusField(_NexusEntityBase):
     primary: int | None = None
     stride: str | None = None
     data_offset: str | None = None
+
+    @property
+    def allows_any_unit(self) -> bool:
+        """
+        Whether the field can have any unit, or no unit.
+
+        This is the case for a numeric field without a unit category.
+        """
+        return self.unit is None and self.dtype in _NUMERIC_NEXUS_TYPES
 
     def _set_unit(self):
         """Set unit from the first ``units`` attribute found in the inheritance chain."""

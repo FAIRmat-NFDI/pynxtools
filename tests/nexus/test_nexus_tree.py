@@ -6,6 +6,7 @@
 
 from typing import Any, get_args
 
+import pytest
 from anytree import Resolver
 
 from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
@@ -118,3 +119,25 @@ def test_best_child_for_is_cached_per_node(monkeypatch):
         ("definition", "field", None, None),
         ("not_in_schema", "field", None, None),
     ]
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param("NXparameters", ("PARAMETER",), True, id="char-or-number"),
+        pytest.param(
+            "NXtest", ("ENTRY", "optional_parent", "required_child"), True, id="int"
+        ),
+        pytest.param("NXtest", ("ENTRY", "program_name"), False, id="char"),
+        pytest.param(
+            "NXtest_extended",
+            ("ENTRY", "extended_field"),
+            False,
+            id="with-unit-category",
+        ),
+    ],
+)
+def test_allows_any_unit(nxdl, path, expected):
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.allows_any_unit is expected
