@@ -216,6 +216,50 @@ In the config file, one can
 
 Note that in order to use a `link_callback` (see below), `create_link_dict` must be set to `False`, which means that at this stage, config values of the form `"@link:"/path/to/source/data"` get NOT yet converted to `{"link": "/path/to/source/data"}`.
 
+### Config files in an older format
+
+Some readers, such as pynxtools-spm, still use an older config format. In that format, the config file is nested: groups contain other groups, and each field says where its value comes from with `raw_path`.
+
+You can turn such a file into a normal config file with `convert_nested_config`:
+
+```python
+from pynxtools.dataconverter.readers.multi.legacy_configs import convert_nested_config
+
+config, notes = convert_nested_config(nested_config, prefix="@attrs")
+```
+
+For example, this part of an older config file:
+
+```json
+"ENTRY[entry]": {
+  "INSTRUMENT[instrument]": {
+    "temperature": {"raw_path": "/Scan/Temperature", "@units": "@default:K"}
+  }
+}
+```
+
+becomes:
+
+```json
+"/ENTRY[entry]/INSTRUMENT[instrument]/temperature": "@attrs:/Scan/Temperature",
+"/ENTRY[entry]/INSTRUMENT[instrument]/temperature/@units": "K"
+```
+
+What else is turned into the new format:
+
+- A list of places in `raw_path` becomes a list of choices: the first place that has a value is used.
+- `"@default:mesh"` becomes the fixed value `"mesh"`.
+- `"@units"` works like `raw_path`: it is either a place in the file (`"@units": "/Scan/Temperature/unit"`) or a fixed unit (`"@units": "@default:K"`).
+- `"@default_link:..."` becomes a link (`"@link:..."`).
+- Other keys next to `raw_path`, such as `long_name`, become attributes.
+
+Some parts cannot be turned into the new format, because the old reader fills them in Python code. Examples are groups with a `#note` and NXdata groups (plots). These parts are left out of the new config file, and each one is listed in `notes`. The reader still has to fill them in its Python code, so nothing is lost. Always read the notes and check the new config file before you use it.
+
+Two more things to know:
+
+- A fixed value that starts with `@` or `!` is also listed in the notes, because the MultiFormatReader reads such values in a special way.
+- A link is always written, even if its target ends up empty. The old reader only wrote the link if the target had a value.
+
 ## Data post processing
 
 ```python title="multi/reader.py"
