@@ -380,7 +380,7 @@ def test_literal_fallback_is_kept(literal, expected):
     [
         pytest.param("me@lab.de", id="email"),
         pytest.param("Contact: me@lab.de", id="email-inside-a-text"),
-        pytest.param("Fe@C nanotubes", id="at-sign-in-a-sample-name"),
+        pytest.param("Fe@C particles", id="at-sign-in-a-sample-name"),
     ],
 )
 def test_text_with_at_sign_is_kept(text):
