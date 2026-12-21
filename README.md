@@ -6,7 +6,7 @@
 ![](https://img.shields.io/pypi/l/pynxtools)
 ![](https://img.shields.io/pypi/v/pynxtools)
 [![Coverage Status](https://coveralls.io/repos/github/FAIRmat-NFDI/pynxtools/badge.svg?branch=main&kill_cache=1)](https://coveralls.io/github/FAIRmat-NFDI/pynxtools?branch=main)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.1323437.svg)](https://doi.org/10.5281/zenodo.13862042)
+[![DOI](https://joss.theoj.org/papers/10.21105/joss.10691/status.svg)](https://doi.org/10.21105/joss.10691)
 [![REUSE status](https://api.reuse.software/badge/github.com/FAIRmat-NFDI/pynxtools)](https://api.reuse.software/info/github.com/FAIRmat-NFDI/pynxtools)
 
 <table align="center">
@@ -26,7 +26,7 @@ Read more in the [official documentation page](https://fairmat-nfdi.github.io/py
 
 # How to cite this work
 
-Shabih, S., Pielsticker, L., Dobener, F., Albino, A., Chang, T., Emminger, C., Ginzburg, L., Hildebrandt, R., Kühbach, M., Mozumder, R., Pincelli, T., Aeschlimann, M., Grundmann, M., Hetaba, W., Palma, C.-A., Rettig, L., Scheidgen, M., Márquez, J. A., Draxl, C., Brockhauser, S., Koch, C. T. & Weber, H. B. (2025). Pynxtools: A Python Library for NeXus-Compliant Experimental Data Conversion and Integration with NOMAD Platform. Zenodo. https://doi.org/10.5281/zenodo.15341365
+Shabih, S., Pielsticker, L., Dobener, F., Albino, A., Chang, T., Emminger, C., Ginzburg, L., Hildebrandt, R., Kühbach, M., Mozumder, R., Pincelli, T., Aeschlimann, M., Grundmann, M., Hetaba, W., Palma, C.-A., Rettig, L., Scheidgen, M., Brockhauser, S., Márquez Prieto, J. A., Draxl, C., Koch, C. T. & Weber, H. B. (2026). pynxtools: A Python framework for generating and validating NeXus files in experimental data workflows. Journal of Open Source Software, 11(126), 10691. https://doi.org/10.21105/joss.10691
 
 # License
 

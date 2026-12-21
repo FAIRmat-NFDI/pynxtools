@@ -1,0 +1,42 @@
+name: Validate CITATION.cff
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'release/**'
+    paths:
+      - "CITATION.cff"
+      - ".github/workflows/cff_validation.yml"
+  pull_request:
+    branches:
+      - main
+      - develop
+      - 'release/**'
+    paths:
+      - "CITATION.cff"
+      - ".github/workflows/cff_validation.yml"
+
+env:
+  PYTHON_VERSION: 3.12
+
+jobs:
+  validate-cff:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Validate CITATION.cff
+        run: uvx cffconvert --validate
+
+      # uvx runs cffconvert on its own, without installing pynxtools.
+      # Zenodo reads CITATION.cff on each release, so check that the conversion works.
+      - name: Test Zenodo conversion
+        run: uvx cffconvert --format zenodo
