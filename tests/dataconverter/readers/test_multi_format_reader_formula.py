@@ -36,6 +36,22 @@ METADATA = {
         "unit": "(" * 300 + "V" + ")" * 300,
         "time": "2026",
         "time_format": "%Y%Y",
+        "size_x": 2,
+        "size_x/@units": "mm",
+        "size_y": "3",
+        "size_y/@units": "cm",
+        "angle": 90,
+        "angle/@units": "deg",
+        "signal": 5,
+        "signal/@units": "a.u.",
+        "size_bytes": 2,
+        "size_bytes/@units": b"mm",
+        "count": 3,
+        "count/@units": "1",
+        "temperature_1": 20,
+        "temperature_1/@units": "degC",
+        "temperature_2": 30,
+        "temperature_2/@units": "degC",
     },
     "entry_2": {"power": 6, "rate": 2000},
 }
@@ -110,6 +126,96 @@ def test_convert_units_gives_a_value_with_a_unit():
 
     assert result.magnitude == pytest.approx(30)
     assert result.units == ureg.kilovolt
+
+
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        pytest.param("${@attrs:size_x}", ureg.Quantity(2, "mm"), id="lookup"),
+        pytest.param(
+            "[${@attrs:size_x}, ${@attrs:size_y}]",
+            ureg.Quantity([2, 30], "mm"),
+            id="list-gets-the-unit-of-the-first-value",
+        ),
+        pytest.param(
+            "${@attrs:size_x} + ${@attrs:size_y}",
+            ureg.Quantity(32, "mm"),
+            id="different-units-are-added-correctly",
+        ),
+        pytest.param("${/ENTRY/size} * 2", ureg.Quantity(4, "mm"), id="nexus-path"),
+        pytest.param(
+            "convert_units(${@attrs:size_x}, 'mm', 'um')",
+            ureg.Quantity(2000, "um"),
+            id="convert-units",
+        ),
+        pytest.param(
+            "sin(${@attrs:angle})", ureg.Quantity(1, ""), id="angle-in-degrees"
+        ),
+        pytest.param(
+            "${@attrs:size_bytes}", ureg.Quantity(2, "mm"), id="unit-as-bytes"
+        ),
+        pytest.param(
+            "mean([${@attrs:temperature_1}, ${@attrs:temperature_2}])",
+            ureg.Quantity(25, "degC"),
+            id="mean-of-temperatures-in-celsius",
+        ),
+        pytest.param(
+            "${@attrs:size_x} - 1",
+            ureg.Quantity(1, "mm"),
+            id="plain-number-gets-the-unit-of-the-other-value",
+        ),
+        pytest.param(
+            "[${@attrs:size_x}, 3]",
+            ureg.Quantity([2, 3], "mm"),
+            id="plain-number-in-a-list-gets-the-unit",
+        ),
+        pytest.param(
+            "${@attrs:temperature_1} + 5",
+            ureg.Quantity(25, "degC"),
+            id="plain-number-added-to-a-temperature-in-celsius",
+        ),
+    ],
+)
+def test_value_gets_the_unit_from_the_file(formula, expected):
+    """
+    A value in a formula gets the unit that the file has for it.
+
+    Example: the file has 2 for "size_x" and "mm" for "size_x/@units".
+    Then ${@attrs:size_x} is 2 mm in the formula.
+    """
+    config = {
+        "/ENTRY/result": f"@formula:{formula}",
+        "/ENTRY/size": "@attrs:size_x",
+        "/ENTRY/size/@units": "@attrs:size_x/@units",
+    }
+
+    result = fill(config)["/ENTRY[entry_1]/result"]
+
+    assert result.to(expected.units).magnitude == pytest.approx(expected.magnitude)
+    assert result.units == expected.units
+
+
+def test_unit_without_dimension_is_left_out():
+    """A count with the unit "1" stays a plain number, so linspace can use it."""
+    config = {"/ENTRY/result": "@formula:linspace(0, 10, ${@attrs:count})"}
+
+    result = fill(config)["/ENTRY[entry_1]/result"]
+
+    assert list(result) == [0, 5, 10]
+
+
+def test_unknown_unit_from_the_file_is_left_out(pynx_caplog):
+    """A unit that is not known gives a warning, and the number is used without it."""
+    config = {"/ENTRY/result": "@formula:${@attrs:signal} * 2"}
+
+    result = fill(config)["/ENTRY[entry_1]/result"]
+
+    assert result == 10
+    warnings = [
+        r.getMessage() for r in pynx_caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "The unit 'a.u.' is not known. @attrs:signal is used without" in warnings[0]
 
 
 def test_each_entry_uses_its_own_values():
@@ -285,6 +391,16 @@ def test_required_formula_removes_its_group():
             "parse_datetime(${@attrs:time}, ${@attrs:time_format})",
             "The calculation failed",
             id="date-format-not-valid",
+        ),
+        pytest.param(
+            "${@attrs:size_x} + ${@attrs:angle}",
+            "The units do not fit",
+            id="units-that-do-not-fit",
+        ),
+        pytest.param(
+            "${@attrs:temperature_1} * 2",
+            "convert them to K first",
+            id="temperature-in-celsius-multiplied",
         ),
     ],
 )

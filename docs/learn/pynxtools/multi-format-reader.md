@@ -454,6 +454,9 @@ class MyDataReader(MultiFormatReader):
 
   **Units**
 
+    - A value gets the unit that the file has for it, in the key with `/@units` at the end. Example: if the file has 2 for `size_x` and `mm` for `size_x/@units`, then `${@data:size_x}` is 2 mm. This also works for a NeXus path, e.g. `${/ENTRY/size}` uses `/ENTRY/size/@units`. If the unit is not known, you get a warning, and the number is used without a unit. A unit without a dimension, e.g. `1` for a count, is left out, so the count can be used in `linspace`.
+    - A plain number that is added to or subtracted from a value with a unit gets that unit. Example: with an energy of 100 eV, `${@data:energy} - 5` gives 95 eV. The same in a list: `[${@data:size_x}, 3]` gives `[2, 3] mm`. If you mean another unit, give the number its unit: `${@data:energy} - convert_units(5, 'meV', 'meV')`.
+    - For values in `degC` or `degF`, an added number is a difference: 20 degC + 5 gives 25 degC. Two such values can only be subtracted or averaged, e.g. `mean([${@attrs:t1}, ${@attrs:t2}])`. For other calculations, convert them to `K` first.
     - A value with a unit keeps it in the calculation. In the example, 2 W divided by 1000 Hz gives 0.002 W/Hz, which is the same as 2 mJ. Because the config file asks for `mJ`, the result is converted and written as 2 mJ. Without the `@units` key, it would be written as 0.002 with the unit `watt / hertz`.
     - `convert_units(value, from_unit, to_unit)` gives a plain number a unit and converts it. Example: `"@formula:convert_units(${@attrs:HV}, 'V', 'kV')"` turns 30000 into 30 kV. Write the units in quotes. A unit can also come from the file, e.g. `${@attrs:HV_unit}`.
     - A unit must be short and simple: at most 100 characters, and a power must be a plain number from -25 to 25, e.g. `m**3`. If not, the formula gives a warning and no value.

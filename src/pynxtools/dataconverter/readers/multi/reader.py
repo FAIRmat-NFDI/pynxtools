@@ -25,6 +25,8 @@ from pynxtools.dataconverter.formula import (
     FORMULA_REFERENCE,
     MAX_CHAIN,
     FormulaError,
+    add_unit,
+    can_have_unit,
     evaluate_formula,
 )
 from pynxtools.dataconverter.helpers import get_pynxtools_version
@@ -181,6 +183,9 @@ class ParseJsonCallbacks:
 
         Example: while ``entry_1`` is filled, ``${/ENTRY/title}`` gives the
         value of ``/ENTRY[entry_1]/title``.
+
+        If the value has a unit in ``<path>/@units``, the value gets this
+        unit, e.g. ``${@data:size}`` is 3 mm if ``@data:size/@units`` is mm.
         """
         if reference.startswith("@"):
             prefix, _, path = reference.partition(":")
@@ -190,6 +195,7 @@ class ParseJsonCallbacks:
                     "Use @attrs, @data, @eln or a NeXus path."
                 )
             value = self.apply_special_key(prefix, key, path)
+            unit_path = f"{prefix}:{path}/@units"
         else:
             name = f"/ENTRY[{self.entry_name}]/"
             path = reference.replace("/ENTRY/", name, 1)
@@ -200,19 +206,44 @@ class ParseJsonCallbacks:
                 # yet, e.g. one further down in the config file.
                 self.fill_formula(path)
                 value = self.filled.get(path)
+            unit_path = f"{path}/@units"
         # Numbers in files are often text, e.g. "3.5". Use them as numbers.
         if isinstance(value, str) and not is_boolean(value):
             if is_integer(value):
                 try:
-                    return int(value)
+                    value = int(value)
                 except ValueError as exc:
                     # Python reads whole numbers with at most 4300 digits.
                     raise FormulaError(
                         f"The number in {reference} has too many digits."
                     ) from exc
-            if is_number(value):
-                return float(value)
-        return value
+            elif is_number(value):
+                value = float(value)
+        if not can_have_unit(value):
+            return value
+        unit = self._resolve_unit(key, unit_path)
+        try:
+            return add_unit(value, unit)
+        except FormulaError as exc:
+            # Formulas worked without such units before, so they still do.
+            logger.warning(f"{key}: {exc} {reference} is used without a unit.")
+            return value
+
+    def _resolve_unit(self, key: str, unit_path: str) -> Any:
+        """
+        Return the unit of a value in a formula, or None.
+
+        ``unit_path`` is a lookup, e.g. ``@data:size/@units``, or a NeXus
+        path that is already filled, e.g. ``/ENTRY[entry]/size/@units``.
+        """
+        if not unit_path.startswith("@"):
+            return self.filled.get(unit_path)
+        prefix, _, path = unit_path.partition(":")
+        try:
+            return self.apply_special_key(prefix, key, path)
+        # A reader's own lookup may fail for a key that is not there.
+        except Exception:
+            return None
 
     def identity(self, _: str, value: str) -> str:
         """

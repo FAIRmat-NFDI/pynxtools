@@ -238,7 +238,6 @@ def test_missing_value_gives_no_value():
         pytest.param("${numbers}[0]", id="indexing"),
         pytest.param("1, 5", id="tuple"),
         pytest.param("[]", id="empty-list"),
-        pytest.param("[${power}, 2]", id="list-with-and-without-unit"),
         pytest.param("[${power}, ${rate}]", id="list-with-units-that-do-not-fit"),
         pytest.param("[${numbers}, ${list}]", id="list-of-arrays-of-different-lengths"),
         pytest.param("[${a}, ${text}]", id="list-with-text"),

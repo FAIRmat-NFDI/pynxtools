@@ -192,6 +192,41 @@ def convert_units(value: Any, from_unit: Any, to_unit: Any) -> Any:
     return ureg.Quantity(value, from_unit).to(to_unit)
 
 
+def can_have_unit(value: Any) -> bool:
+    """Return True for a number or numbers without a unit, e.g. 3 or [1, 2]."""
+    if value is None or isinstance(value, (bool, str, pint.Quantity)):
+        return False
+    return np.asarray(value).dtype.kind in "iuf"
+
+
+def add_unit(value: Any, unit: Any) -> Any:
+    """
+    Give a number the unit that its file has for it.
+
+    Example: the file has 3 for "size" and "mm" for "size/@units". Then
+    ``${@data:size}`` is 3 mm in a formula.
+
+    An empty unit or a unit that is not text changes nothing. A unit
+    without a dimension, e.g. "1" for a count, changes nothing either, so
+    the count can still be used in ``linspace`` or ``round``. Raises
+    FormulaError if the unit is not allowed or not known.
+    """
+    # HDF5 files often give texts as bytes, e.g. b"mm".
+    if isinstance(unit, bytes):
+        unit = unit.decode(errors="replace")
+    if not isinstance(unit, str) or not unit.strip():
+        return value
+    try:
+        check_unit(unit)
+        quantity = ureg.Quantity(value, unit)
+    # pint raises many kinds of errors for unit texts it does not know.
+    except Exception as exc:
+        raise FormulaError(f"The unit {unit!r} is not known.") from exc
+    if quantity.units == ureg.dimensionless:
+        return value
+    return quantity
+
+
 def parse_datetime(
     value: Any, date_format: str | None = None, timezone: str | None = None
 ) -> str:
@@ -403,22 +438,47 @@ def check_size(left: Any, right: Any) -> None:
         )
 
 
+def give_unit_of(number: Any, other: Any) -> Any:
+    """
+    Give a plain number the unit of the value it is used with.
+
+    Example: in ``${energy} - 5`` with an energy of 100 eV, 5 means 5 eV,
+    so the result is 95 eV. For a temperature in degC, 5 means a
+    difference of 5 degC: 20 degC + 5 gives 25 degC.
+
+    A number that has a unit already, or a value without a unit, changes
+    nothing.
+    """
+    if isinstance(number, ureg.Quantity) or not isinstance(other, ureg.Quantity):
+        return number
+    unit = other.units
+    # degC and degF start at another zero than K, so a number added to
+    # them is a difference of temperatures.
+    if not getattr(other, "_is_multiplicative", True):
+        unit = ureg.Unit(f"delta_{unit}")
+    return ureg.Quantity(number, unit)
+
+
 def make_list(items: list[Any]) -> Any:
     """
     Put values into one array, e.g. ``[${x}, ${y}]`` gives ``[x, y]``.
 
-    If the values have a unit, they must all have one, and the array gets
-    the unit of the first value. Example: ``[1 mm, 2 cm]`` gives
-    ``[1, 20] mm``.
+    The array gets the unit of the first value that has one. Example:
+    ``[1 mm, 2 cm]`` gives ``[1, 20] mm``. A plain number gets this unit
+    too: ``[1 mm, 3]`` gives ``[1, 3] mm``.
     """
     if not items:
         raise FormulaError("A list needs at least one value.")
-    with_unit = [isinstance(item, ureg.Quantity) for item in items]
-    if any(with_unit) and not all(with_unit):
-        raise FormulaError("Either all values in a list have a unit, or none.")
+    first = next((item for item in items if isinstance(item, ureg.Quantity)), None)
     try:
-        if all(with_unit):
-            unit = items[0].units
+        if first is not None:
+            unit = first.units
+            # In a list, a plain number is a value, not a difference, so it
+            # gets the unit itself, also for degC.
+            items = [
+                item if isinstance(item, ureg.Quantity) else ureg.Quantity(item, unit)
+                for item in items
+            ]
             magnitudes = [item.to(unit).magnitude for item in items]
             return ureg.Quantity(np.asarray(magnitudes), unit)
         return np.asarray(items)
@@ -447,6 +507,8 @@ def calculate(node: ast.AST, values: dict[str, Any]) -> Any:
         left = as_number(calculate(node.left, values))
         right = as_number(calculate(node.right, values))
         check_size(left, right)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            left, right = give_unit_of(left, right), give_unit_of(right, left)
         if isinstance(node.op, ast.Pow):
             return without_overflow(power, left, right)
         return without_overflow(BINARY_OPERATORS[type(node.op)], left, right)
@@ -523,6 +585,17 @@ def evaluate_formula(expression: str, resolve: Callable[[str], Any]) -> Any:
         raise
     except RecursionError as exc:
         raise FormulaError("The formula is too deeply nested.") from exc
+    # Example: 2 mm + 3 s, or exp(2 s).
+    except pint.DimensionalityError as exc:
+        raise FormulaError(f"The units do not fit: {exc}.") from exc
+    # Example: 20 degC + 30 degC. pint does not know if this is a
+    # temperature or a difference of temperatures.
+    except pint.OffsetUnitCalculusError as exc:
+        raise FormulaError(
+            "Values in degC or degF can only be subtracted or averaged. "
+            "For other calculations, convert them to K first, "
+            "e.g. convert_units(${...}, 'degC', 'K')."
+        ) from exc
     # A formula never stops the whole conversion. pint, numpy and Python
     # raise many kinds of errors for values or units that do not fit, e.g.
     # a date format such as "%Y%Y".
