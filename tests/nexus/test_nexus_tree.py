@@ -141,3 +141,32 @@ def test_allows_any_unit(nxdl, path, expected):
     for name in path:
         node = node.search_add_child_for(name)
     assert node.allows_any_unit is expected
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param("NXdata", ("title",), "NX_CHAR", id="named-field-without-type"),
+        pytest.param(
+            "NXdata", ("AXISNAME",), "NX_CHAR_OR_NUMBER", id="concept-with-type"
+        ),
+        pytest.param(
+            "NXtest", ("ENTRY", "NXODD_name", "type"), "NX_CHAR", id="narrows-axisname"
+        ),
+    ],
+)
+def test_dtype_of_field(nxdl, path, expected):
+    """A field without a type is NX_CHAR, also if it matches a concept with a type."""
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.dtype == expected
+
+
+def test_inheritance_needs_a_compatible_type():
+    """``title`` inherits from ``AXISNAME``, but not from the numeric ``DATA``."""
+    title = generate_tree_from("NXdata").search_add_child_for("title")
+    names = [elem.attrib["name"] for elem in title.inheritance]
+
+    assert "AXISNAME" in names
+    assert "DATA" not in names

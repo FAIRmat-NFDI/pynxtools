@@ -1520,9 +1520,22 @@ class _NexusEntityBase(NexusNode):
                         self.inheritance.append(elem)
 
     def _set_type(self):
-        """Set dtype from the first ``type`` attribute found in the inheritance chain."""
+        """
+        Set dtype to the type of this concept.
+
+        A concept without a ``type`` is ``NX_CHAR``, as in ``nxdl.xsd``. Only
+        declarations of the same name can set another type.
+
+        A concept inherits from another concept only if their types are compatible.
+        ``title`` inherits from ``AXISNAME``, because ``NX_CHAR`` narrows
+        ``NX_CHAR_OR_NUMBER``. It does not inherit from ``DATA`` (``NX_NUMBER``).
+        """
+        if not self.inheritance:
+            return
+        name = self.inheritance[0].attrib.get("name")
+        self.dtype = "NX_CHAR"
         for elem in self.inheritance:
-            if "type" in elem.attrib:
+            if elem.attrib.get("name") == name and "type" in elem.attrib:
                 self.dtype = elem.attrib["type"]
                 return
 

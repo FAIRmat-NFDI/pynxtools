@@ -857,7 +857,7 @@ class TestNXODD_name(Data):
         ],
         a_nexus_field=NeXusField(
             name="type",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="required",
             enumeration=["1st type", "2nd type", "3rd type", "4th type"],
@@ -883,34 +883,21 @@ class TestNXODD_name(Data):
         ),
     )
     type2 = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/src/pynxtools/data/NXtest.html#nxtest-entry-nxodd-name-type2-field"
         ],
         a_nexus_field=NeXusField(
             name="type2",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="optional",
             enumeration=["1st type open", "2nd type open"],
             open_enum=True,
         ),
-    )
-    type2__min = Quantity(
-        type=np.float64,
-        description="Minimum of type2, computed over the full array at parse time.",
-    )
-    type2__max = Quantity(
-        type=np.float64,
-        description="Maximum of type2, computed over the full array at parse time.",
-    )
-    type2__size = Quantity(
-        type=np.int64,
-        description="Number of elements of type2 in the HDF5 file.",
-    )
-    type2__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of type2 in the HDF5 file.",
+        a_eln=ELNAnnotation(
+            component=ELNComponentEnum.StringEditQuantity,
+        ),
     )
     type2__attribute_with_open_enum = Quantity(
         type=str,

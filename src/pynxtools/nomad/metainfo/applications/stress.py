@@ -2464,11 +2464,12 @@ class StressFitDiffractogram(Data):
         ),
     )
     DAXIS = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/applications/NXstress.html#nxstress-entry-fit-diffractogram-daxis-field"
         ],
         variable=True,
+        shape=["*"],
         description=(
             "One or more fields that contain the values for the **n_D** "
             "dimension. For example the azimuthal positions of different "
@@ -2477,30 +2478,10 @@ class StressFitDiffractogram(Data):
         ),
         a_nexus_field=NeXusField(
             name="DAXIS",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="any",
             optionality="optional",
         ),
-    )
-    DAXIS__min = Quantity(
-        type=np.float64,
-        variable=True,
-        description="Minimum of DAXIS, computed over the full array at parse time.",
-    )
-    DAXIS__max = Quantity(
-        type=np.float64,
-        variable=True,
-        description="Maximum of DAXIS, computed over the full array at parse time.",
-    )
-    DAXIS__size = Quantity(
-        type=np.int64,
-        variable=True,
-        description="Number of elements of DAXIS in the HDF5 file.",
-    )
-    DAXIS__ndim = Quantity(
-        type=np.int8,
-        variable=True,
-        description="Number of dimensions of DAXIS in the HDF5 file.",
     )
     XAXIS = Quantity(
         type=HDF5Reference,

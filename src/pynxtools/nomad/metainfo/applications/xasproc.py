@@ -281,32 +281,17 @@ class XasprocData(Data):
     )
 
     energy = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/applications/NXxasproc.html#nxxasproc-entry-data-energy-field"
         ],
+        shape=["*"],
         a_nexus_field=NeXusField(
             name="energy",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="required",
         ),
-    )
-    energy__min = Quantity(
-        type=np.float64,
-        description="Minimum of energy, computed over the full array at parse time.",
-    )
-    energy__max = Quantity(
-        type=np.float64,
-        description="Maximum of energy, computed over the full array at parse time.",
-    )
-    energy__size = Quantity(
-        type=np.int64,
-        description="Number of elements of energy in the HDF5 file.",
-    )
-    energy__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of energy in the HDF5 file.",
     )
     data_quantity = Quantity(
         type=HDF5Reference,
