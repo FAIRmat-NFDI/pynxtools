@@ -356,6 +356,7 @@ def test_extensions_are_instance_isolated():
         ("nö", "nö"),
         ("ＴＲＵＥ", "ＴＲＵＥ"),  # full-width letters, cspell:disable-line
         ("🦕", "🦕"),
+        ("me@lab.de", "me@lab.de"),
     ],
 )
 def test_literal_fallback_is_kept(literal, expected):
@@ -372,6 +373,64 @@ def test_literal_fallback_is_kept(literal, expected):
     )
 
     assert new_entry_dict == {"/ENTRY[entry]/value": expected}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("me@lab.de", id="email"),
+        pytest.param("Contact: me@lab.de", id="email-inside-a-text"),
+        pytest.param("Fe@C particles", id="at-sign-in-a-sample-name"),
+    ],
+)
+def test_text_with_at_sign_is_kept(text):
+    """A text with an "@" inside is written as it is, not read as a lookup."""
+    callbacks = ParseJsonCallbacks(attrs_callback=lambda key, path: "from the file")
+    new_entry_dict: dict[str, Any] = {}
+
+    resolve_special_keys(new_entry_dict, "/ENTRY[entry]/value", text, [], callbacks)
+
+    assert new_entry_dict == {"/ENTRY[entry]/value": text}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("@attrs:path", id="lookup"),
+        pytest.param("!@attrs:path", id="required-lookup"),
+        pytest.param(" @attrs:path", id="space-before-the-lookup"),
+        pytest.param(" !@attrs:path", id="space-before-a-required-lookup"),
+        pytest.param("['@attrs:path', 'me@lab.de']", id="lookup-before-a-text"),
+    ],
+)
+def test_value_that_starts_with_at_sign_is_a_lookup(value):
+    """A value that starts with "@" (or "!@") is still read as a lookup."""
+    callbacks = ParseJsonCallbacks(attrs_callback=lambda key, path: "from the file")
+    new_entry_dict: dict[str, Any] = {}
+
+    resolve_special_keys(new_entry_dict, "/ENTRY[entry]/value", value, [], callbacks)
+
+    assert new_entry_dict == {"/ENTRY[entry]/value": "from the file"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("!@attrs:path", id="required-lookup"),
+        pytest.param(" !@attrs:path", id="space-before-a-required-lookup"),
+    ],
+)
+def test_required_lookup_without_value_removes_its_group(value):
+    """If a required value ("!") is not found, its group is removed."""
+    callbacks = ParseJsonCallbacks(attrs_callback=lambda key, path: None)
+    new_entry_dict: dict[str, Any] = {}
+    groups_to_remove: list[str] = []
+
+    resolve_special_keys(
+        new_entry_dict, "/ENTRY[entry]/sample/name", value, groups_to_remove, callbacks
+    )
+
+    assert groups_to_remove == ["/ENTRY[entry]/sample"]
 
 
 @pytest.mark.parametrize(
