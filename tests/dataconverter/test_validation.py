@@ -2455,7 +2455,7 @@ def test_validate_data_dict(data_dict, error_messages, caplog, request):
 
 
 def test_validation_does_not_copy_large_arrays():
-    """Validation must not copy the arrays of the template (it used to copy them once per group level)."""
+    """Validation must not copy the arrays of the template."""
     data = np.zeros(2_000_000)  # 16 MB
     data_dict = Template(TEMPLATE)
     data_dict["optional"]["/ENTRY[my_entry]/NXODD_name[nxodd_name]/float_value"] = data
