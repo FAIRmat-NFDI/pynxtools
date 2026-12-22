@@ -89,6 +89,10 @@ The key quantities indexed by the NeXus normalizer depend on the application def
 
 When a NeXus file is uploaded, the v2 parser (`nexus_parser_v2`) creates one NOMAD entry for the file and one for each `NXentry` in it. A file with three measurements gives you four entries. The entry for the file shows general information, such as the file name and creation time (taken from the `NXroot` class), and links to the measurements. Each measurement has its own entry with its own entry type and data.
 
+### Soft links inside an NXcollection
+
+The v2 parser (`nexus_parser_v2`) ignores soft links inside an `NXcollection`. Some files use such a collection to list all measurements of a series, with a link to each one. If the parser followed these links, it would copy the data of every measurement into the entry that contains the list. You can still open the linked data in the H5Web viewer. Data stored directly in an `NXcollection` is read, and so are soft links anywhere else in the file.
+
 ---
 
 ## Metainfo: NeXus definitions as a NOMAD schema

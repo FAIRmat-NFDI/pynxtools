@@ -281,3 +281,81 @@ def test_handler_valid_external_link(tmp_path):
     # The external subtree is visited under the main-file path
     assert "entry/ext" in visitor.visited
     assert "entry/ext/value" in visitor.visited
+
+
+# ---------------------------------------------------------------------------
+# Subtree traversal
+# ---------------------------------------------------------------------------
+
+
+def _make_two_entry_file() -> h5py.File:
+    """Return an in-memory file with two entries; entry2/link points into entry1."""
+    f = h5py.File("__test_two_entries__", "w", driver="core", backing_store=False)
+    f.attrs["NX_class"] = "NXroot"
+    for name in ("entry1", "entry2"):
+        entry = f.create_group(name)
+        entry.attrs["NX_class"] = "NXentry"
+        entry.create_dataset("title", data=name)
+    f["entry1/data"] = np.arange(3)
+    f["entry2/link"] = h5py.SoftLink("/entry1/data")
+    return f
+
+
+def test_handler_start_path_visits_only_subtree():
+    """start_path limits the traversal to that subtree and keeps full paths."""
+    visitor = _RecordingVisitor()
+    NexusFileHandler(_make_two_entry_file(), is_open=True).process(
+        visitor, start_path="entry2"
+    )
+
+    assert visitor.visited == ["entry2", "entry2/link", "entry2/title"]
+    assert ("entry2", "NX_class") in visitor.attributes
+    assert visitor.completed
+
+
+def test_handler_start_path_missing_raises():
+    """A start_path that does not exist raises KeyError."""
+    with pytest.raises(KeyError):
+        NexusFileHandler(_make_two_entry_file(), is_open=True).process(
+            _RecordingVisitor(), start_path="missing"
+        )
+
+
+def test_handler_non_recursive_visits_only_start_node():
+    """recursive=False dispatches the start node and its attributes only."""
+    visitor = _RecordingVisitor()
+    NexusFileHandler(_make_two_entry_file(), is_open=True).process(
+        visitor, recursive=False
+    )
+
+    assert visitor.visited == [""]
+    assert visitor.attributes == [("", "NX_class")]
+    assert visitor.completed
+
+
+def test_handler_link_to_ancestor_is_not_entered():
+    """Soft and hard links back to an ancestor, or to the root, are cycles."""
+    f = h5py.File("__test_cycles__", "w", driver="core", backing_store=False)
+    f.create_group("a/b")
+    f["a/b/soft_up"] = h5py.SoftLink("/a")
+    f["a/b/hard_up"] = f["a"]
+    f["a/b/to_root"] = h5py.SoftLink("/")
+
+    visitor = _RecordingVisitor()
+    NexusFileHandler(f, is_open=True).process(visitor)
+    assert visitor.visited == ["", "a", "a/b"]
+
+    visitor = _RecordingVisitor()
+    NexusFileHandler(f, is_open=True).process(visitor, start_path="a/b")
+    assert visitor.visited == ["a/b"]
+
+
+def test_handler_alias_outside_ancestors_is_visited():
+    """The same object under a path that is not an ancestor is visited again."""
+    f = h5py.File("__test_alias__", "w", driver="core", backing_store=False)
+    f.create_dataset("a/value", data=1)
+    f["b"] = f["a"]
+
+    visitor = _RecordingVisitor()
+    NexusFileHandler(f, is_open=True).process(visitor)
+    assert visitor.visited == ["", "a", "a/value", "b", "b/value"]

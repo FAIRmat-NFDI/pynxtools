@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import logging
 import os
+import warnings
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Union
@@ -175,6 +176,9 @@ class NexusVisitor(ABC):
         on_group/on_field/on_attribute dispatch.
 
         The default implementation does nothing.
+
+        .. deprecated::
+            Only the deprecated :meth:`NexusFileHandler.prescan` calls this hook.
         """
 
 
@@ -207,7 +211,12 @@ class NexusFileHandler:
         self._nxs_file = nxs_file
         self._is_in_memory = is_open
 
-    def process(self, visitor: NexusVisitor) -> None:
+    def process(
+        self,
+        visitor: NexusVisitor,
+        start_path: str = "",
+        recursive: bool = True,
+    ) -> None:
         """Walk the NeXus file and dispatch each node to *visitor*.
 
         Opens the file (unless already open), performs a cycle-safe depth-first
@@ -215,14 +224,31 @@ class NexusFileHandler:
         every node and attribute, and finally calls ``on_complete`` before
         closing the file.
 
-        The ``_get_inherited_hdf_nodes`` LRU cache is cleared after processing
+        Parameters
+        ----------
+        visitor:
+            The visitor that receives the node callbacks.
+        start_path:
+            HDF5 path (no leading ``/``) of the node where the traversal starts.
+            The default ``""`` starts at the file root.  Nodes keep their full
+            path from the file root in every callback.
+        recursive:
+            When ``False``, only the start node and its attributes are
+            dispatched; its children are not visited.
+
+        Raises
+        ------
+        KeyError
+            If *start_path* does not exist in the file.
+
+        The ``_get_inherited_hdf_nodes`` cache is cleared after processing
         to avoid unbounded memory growth across successive calls.
         """
         from pynxtools.nexus.nexus import _get_inherited_hdf_nodes
 
         if self._is_in_memory:
             root = self._nxs_file
-            self._traverse(root, visitor)
+            self._traverse(root, visitor, start_path, recursive)
         else:
             file_path = (
                 self._nxs_file[0]
@@ -231,7 +257,7 @@ class NexusFileHandler:
             )
             root = h5py.File(file_path, "r")
             try:
-                self._traverse(root, visitor)
+                self._traverse(root, visitor, start_path, recursive)
             finally:
                 root.close()
                 _get_inherited_hdf_nodes.cache_clear()
@@ -245,7 +271,17 @@ class NexusFileHandler:
         names from NXentry ``definition`` fields) before populating the archive.
 
         Does nothing for visitors that do not override ``on_prescan_group``.
+
+        .. deprecated::
+            pynxtools does not use this method.  Read the needed metadata in
+            the visitor directly, e.g. from the top-level groups of the file.
         """
+        warnings.warn(
+            "NexusFileHandler.prescan is deprecated and will be removed in a "
+            "future release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         file_path = (
             self._nxs_file[0] if isinstance(self._nxs_file, list) else self._nxs_file
         )
@@ -267,35 +303,38 @@ class NexusFileHandler:
                     )
                 )
 
-    def _traverse(self, root: h5py.File, visitor: NexusVisitor) -> None:
-        """Run the full traversal and call on_complete."""
-        self._full_visit(root, root, "", visitor)
+    def _traverse(
+        self,
+        root: h5py.File,
+        visitor: NexusVisitor,
+        start_path: str = "",
+        recursive: bool = True,
+    ) -> None:
+        """Run the traversal from *start_path* and call on_complete."""
+        if not start_path:
+            start_node = root
+            ancestors: set[h5py.h5g.GroupID] = set()
+        else:
+            start_node = root[start_path]
+            # The start node's ancestors guard against links that point back
+            # above the start of the traversal.
+            parts = start_path.split("/")
+            ancestors = {root.id} | {
+                root["/".join(parts[:idx])].id for idx in range(1, len(parts))
+            }
+
+        if recursive:
+            self._full_visit(start_node, start_path, visitor, ancestors)
+        else:
+            self._dispatch(start_node, start_path, visitor)
         visitor.on_complete(root)
-
-    @staticmethod
-    def _not_yet_visited(root: h5py.File, name: str) -> bool:
-        """Return ``True`` if *name* is not an alias of an ancestor on the same path.
-
-        Detects HDF5 hard links that would otherwise cause infinite recursion.
-        When traversing an external file the path names are relative to the main
-        file, so the ancestor paths may not exist in *root* — in that case the
-        paths are definitely not cycles and the method returns ``True``.
-        """
-        parts = name.split("/")
-        for idx in range(1, len(parts)):
-            ancestor = "/".join(parts[:idx])
-            try:
-                if root["/" + ancestor] == root["/" + name]:
-                    return False
-            except (KeyError, ValueError):
-                pass
-        return True
 
     def _traverse_external(
         self,
         hdf_path: str,
         link: h5py.ExternalLink,
         visitor: NexusVisitor,
+        ancestors: set[h5py.h5g.GroupID],
     ) -> None:
         """Open *link*'s target file and recursively visit its subtree.
 
@@ -312,16 +351,31 @@ class NexusFileHandler:
             if target is None:
                 visitor.on_broken_link(hdf_path, link)
                 return
-            self._full_visit(ext_root, target, hdf_path, visitor)
+            self._full_visit(target, hdf_path, visitor, ancestors)
         finally:
             ext_root.close()
 
-    def _full_visit(
-        self,
-        root: h5py.File,
+    @staticmethod
+    def _dispatch(
         hdf_node: h5py.Group | h5py.Dataset,
         name: str,
         visitor: NexusVisitor,
+    ) -> None:
+        """Dispatch the node hook, then ``on_attribute`` for each attribute."""
+        if isinstance(hdf_node, h5py.Dataset):
+            visitor.on_field(name, hdf_node)
+        else:
+            visitor.on_group(name, hdf_node)
+
+        for attr_name, attr_value in hdf_node.attrs.items():
+            visitor.on_attribute(name, attr_name, attr_value, hdf_node)
+
+    def _full_visit(
+        self,
+        hdf_node: h5py.Group | h5py.Dataset,
+        name: str,
+        visitor: NexusVisitor,
+        ancestors: set[h5py.h5g.GroupID],
     ) -> None:
         """Depth-first, cycle-safe traversal.
 
@@ -330,21 +384,22 @@ class NexusFileHandler:
         1. ``visitor.on_field`` **or** ``visitor.on_group``
         2. ``visitor.on_attribute`` for every attribute (in h5py iteration order)
         3. Recurse into children (groups only)
+
+        *ancestors* holds the object IDs of the groups on the current path.  A
+        child whose object is one of its ancestors (reached through a hard or
+        soft link) is a cycle and is not entered.  The same object reached
+        through a path that is not an ancestor is visited again under that path.
         """
-        # Dispatch node
-        if isinstance(hdf_node, h5py.Dataset):
-            visitor.on_field(name, hdf_node)
-        else:
-            visitor.on_group(name, hdf_node)
+        self._dispatch(hdf_node, name, visitor)
 
-        # Dispatch attributes after the node itself, before recursing into children
-        for attr_name, attr_value in hdf_node.attrs.items():
-            visitor.on_attribute(name, attr_name, attr_value, hdf_node)
+        if not isinstance(hdf_node, h5py.Group):
+            return
 
-        # Recurse into children — inspect link types explicitly so that broken
-        # soft links and external links can be dispatched to the visitor rather
-        # than crashing (h5py returns None for a broken soft link in .items()).
-        if isinstance(hdf_node, h5py.Group):
+        ancestors.add(hdf_node.id)
+        try:
+            # Read the link type of each child. Broken soft links and external
+            # links then go to their own visitor hooks. h5py returns None for a
+            # broken soft link in .items().
             for child_name in hdf_node:
                 full_name = child_name if not name else f"{name}/{child_name}"
                 link = hdf_node.get(child_name, getlink=True)
@@ -354,14 +409,16 @@ class NexusFileHandler:
                     if child is None:
                         visitor.on_broken_link(full_name, link)
                         continue
-                    if self._not_yet_visited(root, full_name):
-                        self._full_visit(root, child, full_name, visitor)
+                    if child.id not in ancestors:
+                        self._full_visit(child, full_name, visitor, ancestors)
 
                 elif isinstance(link, h5py.ExternalLink):
                     visitor.on_external_link(full_name, link)
-                    self._traverse_external(full_name, link, visitor)
+                    self._traverse_external(full_name, link, visitor, ancestors)
 
                 else:  # HardLink (or any future link type)
                     child = hdf_node[child_name]
-                    if self._not_yet_visited(root, full_name):
-                        self._full_visit(root, child, full_name, visitor)
+                    if child.id not in ancestors:
+                        self._full_visit(child, full_name, visitor, ancestors)
+        finally:
+            ancestors.discard(hdf_node.id)

@@ -78,6 +78,18 @@ NexusFileHandler(file_path).process(visitor)
 
 The handler owns file I/O and traversal order. It knows nothing about what to *do* with each node — that is entirely the visitor's responsibility.
 
+`process` can also start at a subtree, or visit a single node:
+
+```python
+handler = NexusFileHandler(h5file, is_open=True)
+handler.process(visitor, start_path="entry2")   # only the entry2 subtree
+handler.process(visitor, recursive=False)       # only the root and its attributes
+```
+
+Every callback receives the full path of the node from the file root. A visitor that handles one NXentry traverses only the subtree of that entry. The handler then walks a file with many entries only once in total.
+
+A child that is the same HDF5 object as one of its ancestors is a cycle. This applies to hard links and soft links. The handler does not enter a cycle.
+
 ### Dispatch order per node
 
 For every node encountered during traversal:
@@ -174,8 +186,11 @@ Key methods:
 |---|---|
 | `appdef_for(hdf_node)` | Walk up the HDF5 tree to find the `NXentry/definition` value; returns `str` or `None` if no `NXentry` ancestor exists |
 | `tree_for(appdef)` | Return (and cache) the `NexusNode` tree for a named application definition |
-| `node_for(hdf_path, hdf_node, hint)` | Return the schema `NexusNode` for an HDF5 path, or `None` if not in schema |
-| `attr_node_for(hdf_path, attr_name, parent_hdf)` | Return the schema `NexusNode` for an attribute |
+| `node_for(hdf_path, hdf_node, hint, appdef)` | Return the schema `NexusNode` for an HDF5 path, or `None` if not in schema |
+| `attr_node_for(hdf_path, attr_name, parent_hdf, appdef)` | Return the schema `NexusNode` for an attribute |
+| `clear_node_cache()` | Drop the path cache and keep the appdef trees |
+
+A caller that knows the application definition of the traversed entry passes it as `appdef`. The resolver then does not search for the NXentry ancestor. A soft-linked node resolves against the entry of the visited path. Without `appdef`, it resolves against the entry of the link target.
 
 ### Caching
 
@@ -183,6 +198,8 @@ Key methods:
 
 - **`_tree_cache: dict[str, NexusNode | None]`** — maps application definition name (e.g. `"NXarpes"`) to its fully-resolved tree.  Building a tree requires parsing NXDL XML and walking the full inheritance chain; the cache ensures this is done at most once per appdef per file traversal.
 - **`_node_cache: dict[str, NexusNode | None]`** — maps HDF5 path string to the corresponding schema `NexusNode` (or `None` for a confirmed miss).  Intermediate path segments are cached alongside final results, so paths sharing a common prefix (e.g. `/entry/instrument/detector/field1` and `.../field2`) avoid redundant tree traversals.
+
+For a file with many entries, use one resolver for all entries and call `clear_node_cache()` between them. The resolver then builds each appdef tree once per file. The path cache holds only the current entry.
 
 ## How the CLI tools are built
 

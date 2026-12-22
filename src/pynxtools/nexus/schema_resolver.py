@@ -135,6 +135,15 @@ class NexusSchemaResolver:
         self._tree_cache: dict[str, NexusNode | None] = {}
         self._node_cache: dict[str, NexusNode | None] = {}
 
+    def clear_node_cache(self) -> None:
+        """Drop the cached path lookups but keep the cached appdef trees.
+
+        Call this between the NXentry groups of one file when the resolver is
+        shared. The path cache then holds only the current entry. Each
+        application definition tree is still built only once.
+        """
+        self._node_cache.clear()
+
     # ------------------------------------------------------------------
     # Appdef discovery
     # ------------------------------------------------------------------
@@ -192,6 +201,7 @@ class NexusSchemaResolver:
         hdf_path: str,
         hdf_node: h5py.Group | h5py.Dataset,
         hint: Literal["axis", "signal"] | None = None,
+        appdef: str | None = None,
     ) -> NexusNode | None:
         """Return the schema NexusNode for the given HDF5 path, or ``None``.
 
@@ -212,13 +222,20 @@ class NexusSchemaResolver:
         hint:
             ``"signal"`` or ``"axis"`` — forwarded to the last segment to
             resolve the NXdata signal / axis field ambiguity.
+        appdef:
+            The application definition that governs *hdf_path*.  When omitted,
+            :meth:`appdef_for` finds it from the NXentry ancestor of *hdf_node*.
+            Pass it when the definition of the traversed entry is known.  A
+            soft-linked node then resolves against the entry of *hdf_path*.
+            Without it, the node resolves against the entry of the link target.
         """
         if not hdf_path:
             return None
         if hdf_path in self._node_cache:
             return self._node_cache[hdf_path]
 
-        appdef = self.appdef_for(hdf_node)
+        if appdef is None:
+            appdef = self.appdef_for(hdf_node)
         if appdef is None:
             return None
         tree = self.tree_for(appdef)
@@ -242,9 +259,13 @@ class NexusSchemaResolver:
         hdf_path: str,
         attr_name: str,
         parent_hdf: h5py.Group | h5py.Dataset,
+        appdef: str | None = None,
     ) -> NexusNode | None:
-        """Return the schema NexusNode for attribute *attr_name* on *hdf_path*."""
-        parent_node = self.node_for(hdf_path, parent_hdf)
+        """Return the schema NexusNode for attribute *attr_name* on *hdf_path*.
+
+        *appdef* has the same meaning as in :meth:`node_for`.
+        """
+        parent_node = self.node_for(hdf_path, parent_hdf, appdef=appdef)
         if parent_node is None:
             return None
         return parent_node.best_child_for(attr_name, node_type="attribute")
