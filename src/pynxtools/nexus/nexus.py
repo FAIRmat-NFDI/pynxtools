@@ -9,7 +9,7 @@
 
 .. deprecated::
     All public functions in this module are used solely by the NOMAD parser
-    (``HandleNexus`` / ``get_nxdl_doc``) via the legacy XML-element traversal
+    (``get_nxdl_doc``) via the legacy XML-element traversal
     interface.  Once a dedicated ``NomadVisitor`` (implementing ``NexusVisitor``)
     is implemented, this entire module can be removed.  No other pynxtools code
     depends on it.
@@ -378,11 +378,6 @@ def _get_inherited_hdf_nodes(
     return (class_path, nxdl_elem_path, elem_list)
 
 
-#: Backward-compatibility alias — new code should use ``_get_inherited_hdf_nodes``.
-# TODO: deprecated, remove when NomadVisitor uses NexusNode
-get_inherited_hdf_nodes = _get_inherited_hdf_nodes
-
-
 def get_all_is_a_rel_from_hdf_node(hdf_node, hdf_path):
     """Return list of NXDL concept paths for a NXDL element which corresponds to
     hdf node.
@@ -401,61 +396,3 @@ def get_all_is_a_rel_from_hdf_node(hdf_node, hdf_path):
         hdf_root=hdf_info["hdf_root"] if "hdf_root" in hdf_info else None,
     )
     return elem_list
-
-
-class HandleNexus:
-    """
-    Thin wrapper around `NexusFileHandler` + `Annotator`.
-
-    .. deprecated::
-        Construct `NexusFileHandler` and `Annotator` directly.
-        This class is retained for backward compatibility and will be removed
-        in a future release.
-    """
-
-    # TODO: remove this in future releases
-
-    def __init__(
-        self,
-        logger,
-        nexus_file,
-        documentation=None,
-        concept=None,
-        is_open=False,
-    ):
-        import warnings
-
-        from pynxtools.nexus.handler import NexusFileHandler
-
-        warnings.warn(
-            "HandleNexus is deprecated. Use NexusFileHandler + Annotator directly.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.logger = logger
-        self.documentation = documentation
-        self.concept = concept
-        self._handler = NexusFileHandler(nexus_file, is_open=is_open)
-
-    def process_nexus_master_file(self, parser=None):
-        """Process a NeXus/HDF5 master file by processing all its nodes and their attributes.
-
-        The *parser* argument is ignored — the NOMAD parser now uses
-        ``NomadVisitor`` directly instead of the legacy callback interface.
-        """
-        from pynxtools.annotator.annotator import Annotator
-
-        visitor = Annotator(
-            self.logger,
-            documentation=self.documentation,
-            concept=self.concept,
-        )
-        self._handler.process(visitor)
-
-
-if __name__ == "__main__":
-    from pynxtools.annotator.cli import read
-
-    # TODO: this is deprecated, should be removed in the future
-
-    read()  # type: ignore[has-type]

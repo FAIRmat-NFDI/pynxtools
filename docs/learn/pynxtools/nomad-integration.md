@@ -43,21 +43,19 @@ When NOMAD encounters a `.nxs` file:
 .nxs file
     │
     ▼
-NexusParser.parse()                        ← pynxtools/nomad/parser.py
+NexusParser.parse()                        ← pynxtools/nomad/parsers/parser.py
     │  creates nexus_schema.Root()
     │  sets archive.data = nx_root
     │
     ▼
-HandleNexus(logger, mainfile)              ← pynxtools/nexus/nexus.py
-    .process_nexus_master_file(callback)
+NexusFileHandler(mainfile).process(visitor) ← pynxtools/nexus/handler.py
     │  traverses the HDF5 tree
-    │  resolves each node against NXDL definitions
-    │  calls _nexus_populate() for every field / attribute
+    │  calls the visitor for every group, field, and attribute
     │
     ▼
-NexusParser._nexus_populate(params)        ← callback in parser.py
+NomadVisitor                               ← pynxtools/nomad/parsers/parser.py
+    │  resolves each node against NXDL definitions
     │  maps HDF5 path → Metainfo sections + quantities
-    │  via _to_section() and _populate_data()
     │
     ▼
 NexusParser.parse() — post-processing      ← after full traversal

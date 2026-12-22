@@ -24,12 +24,10 @@ except ImportError:
 
 from pynxtools.annotator.annotator import Annotator
 from pynxtools.dataconverter.convert import convert, get_reader
-from pynxtools.dataconverter.helpers import (
-    add_default_root_attributes,
-    get_nxdl_root_and_path,
-)
+from pynxtools.dataconverter.helpers import add_default_root_attributes
 from pynxtools.dataconverter.validate_file import validate
 from pynxtools.nexus.handler import NexusFileHandler
+from pynxtools.nexus.utils import get_nxdl_root_and_path
 
 # The versions that the MultiFormatReader writes into the conversion group of
 # each entry change with every release. Their "Value" lines are not compared.

@@ -36,14 +36,17 @@ from pathlib import Path
 import jinja2
 from toposort import toposort_flatten
 
-from pynxtools.dataconverter.helpers import get_nxdl_root_and_path
 from pynxtools.nexus.nexus_tree import NexusAttribute as NXTreeAttribute
 from pynxtools.nexus.nexus_tree import NexusDefinition as NXTreeDefinition
 from pynxtools.nexus.nexus_tree import NexusField as NXTreeField
 from pynxtools.nexus.nexus_tree import NexusGroup as NXTreeGroup
 from pynxtools.nexus.nexus_tree import NexusLink as NXTreeLink
 from pynxtools.nexus.nexus_tree import generate_tree_from
-from pynxtools.nexus.utils import get_nexus_definitions_path, strip_nx_prefix
+from pynxtools.nexus.utils import (
+    get_nexus_definitions_path,
+    get_nxdl_root_and_path,
+    strip_nx_prefix,
+)
 from pynxtools.nomad.converters._mapping import (
     _DEFAULT_BASE,
     BASESECTIONS_MAP,

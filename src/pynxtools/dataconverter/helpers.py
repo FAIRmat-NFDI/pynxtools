@@ -18,7 +18,6 @@ from functools import cache
 from typing import Any, Literal, Optional, Union, cast
 
 import h5py
-import lxml.etree as ET
 import numpy as np
 import pint
 from ase.data import chemical_symbols
@@ -28,17 +27,6 @@ from pynxtools.dataconverter.chunk import (
     COMPRESSION_FILTERS,
     is_valid_compression_filter,
     is_valid_compression_strength,
-)
-
-# TODO: nxdl_utils is legacy XML-walking infrastructure. These imports should be
-# removed as helpers.py XML-walking functions are replaced by NexusNode-based equivalents.
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
-    get_enums,  # TODO: remove, only used by deprecated is_value_valid_element_of_enum
-    get_inherited_nodes,  # TODO: remove, only used by deprecated get_all_defined_required_children
-    get_node_at_nxdl_path,  # TODO: remove, only used by deprecated check_for_optional_parent, is_node_required
-)
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
-    get_required_string as nexus_get_required_string,  # TODO: remove, only used by deprecated functions
 )
 from pynxtools.nexus.nexus_tree import (
     NexusAttribute,
@@ -50,23 +38,10 @@ from pynxtools.nexus.nexus_tree import (
     generate_tree_from,
 )
 from pynxtools.nexus.utils import (
-    # moved to pynxtools.nexus.utils, backwards compatibility
-    # TODO: remove backwards-compatibility shim in future releases
     ISO8601,
     NEXUS_TO_PYTHON_DATA_TYPES,
     RESERVED_PREFIXES,
     RESERVED_SUFFIXES,
-    get_all_parents_for,
-    get_appdef_root,
-    get_nxdl_root_and_path,
-    is_appdef,
-    is_variadic,
-    nx_bool,
-    nx_char,
-    nx_float,
-    nx_int,
-    nx_number,
-    remove_namespace_from_tag,
     strip_nx_prefix,
 )
 from pynxtools.units import check_unit, to_ureg_quantity, ureg
@@ -397,141 +372,7 @@ class Collector:
 collector = Collector()
 
 
-def is_a_lone_group(xml_element) -> bool:
-    """Checks whether a given group XML element has no field or attributes mentioned.
-
-    .. deprecated::
-        TODO: not used anymore, remove in future release.
-    """
-    if xml_element.get("type") == "NXentry":
-        return False
-    for child in xml_element.findall(".//"):
-        if remove_namespace_from_tag(child.tag) in ("field", "attribute"):
-            return False
-    return True
-
-
-def get_nxdl_name_from_elem(xml_element) -> str:
-    """Extracts the name or uses the type to remove the NX bit and use as name.
-
-    .. deprecated::
-        Use ``NexusNode.name`` directly.
-        TODO: removed, only called in deprecated get_all_defined_required_children_for_elem.
-    """
-    name_to_add = ""
-    if "name" in xml_element.attrib:
-        name_to_add = xml_element.attrib["name"]
-    elif "type" in xml_element.attrib:
-        name_to_add = (
-            f"{convert_nexus_to_caps(xml_element.attrib['type'])}"
-            f"[{convert_nexus_to_suggested_name(xml_element.attrib['type'])}]"
-        )
-    return name_to_add
-
-
-def get_nxdl_name_for(xml_elem: ET._Element) -> str | None:
-    """Get the name of the element from the NXDL element.
-
-    For an entity having a name this is just the name.
-    For groups it is the uppercase type without NX, e.g. "ENTRY" for "NXentry".
-
-    .. deprecated::
-        Use ``NexusNode.name`` directly.
-        TODO: remove, not used anymore.
-
-    Args:
-        xml_elem (ET._Element): The xml element to get the name for.
-
-    Returns:
-        Optional[str]:
-            The name of the element.
-            None if the xml element has no name or type attribute.
-    """
-    if "name" in xml_elem.attrib:
-        return xml_elem.attrib["name"]
-    if "type" in xml_elem.attrib:
-        return convert_nexus_to_caps(xml_elem.attrib["type"])
-    return None
-
-
-def get_all_defined_required_children_for_elem(xml_element):
-    """Gets all possible inherited required children for a given NXDL element.
-
-    .. deprecated::
-        Use ``NexusNode`` children filtered by ``optionality == "required"`` instead.
-        TODO: remove when removed deprecated callers.
-    """
-    list_of_children_to_add = set()
-    for child in xml_element:
-        tag = remove_namespace_from_tag(child.tag)
-        if tag not in ("group", "field", "attribute"):
-            continue
-        child.set("nxdlbase_class", xml_element.get("nxdlbase_class"))
-        if child.attrib and get_required_string(child) == "required":
-            tag = remove_namespace_from_tag(child.tag)
-
-            name_to_add = get_nxdl_name_from_elem(child)
-
-            if tag in ("field", "attribute"):
-                name_to_add = f"@{name_to_add}" if tag == "attribute" else name_to_add
-                list_of_children_to_add.add(name_to_add)
-                if tag == "field" and (
-                    "units" in child.attrib.keys()
-                    and child.attrib["units"] != "NX_UNITLESS"
-                ):
-                    list_of_children_to_add.add(f"{name_to_add}/@units")
-            elif tag == "group":
-                nxdlpath = (
-                    f"{xml_element.get('nxdlpath')}/{get_nxdl_name_from_elem(child)}"
-                )
-                nxdlbase = xml_element.get("nxdlbase")
-                nx_name = nxdlbase[nxdlbase.rfind("/") + 1 : nxdlbase.rfind(".nxdl")]
-                if nxdlpath not in visited_paths:
-                    visited_paths.append(nxdlpath)
-                    children = get_all_defined_required_children(nxdlpath, nx_name)
-                    further_children = set()
-                    for further_child in children:
-                        further_children.add(f"{name_to_add}/{further_child}")
-                    list_of_children_to_add.update(further_children)
-    return list_of_children_to_add
-
-
 visited_paths: list[str] = []
-
-
-def get_all_defined_required_children(nxdl_path, nxdl_name):
-    """Helper function to find all possible inherited required children for an NXDL path.
-
-    .. deprecated::
-        Use ``NexusNode`` tree traversal with ``optionality == "required"`` instead.
-        TODO: remove, not used anymore
-    """
-    if nxdl_name == "NXtest":
-        return []
-
-    elem_list = get_inherited_nodes(nxdl_path, nx_name=nxdl_name)[2]
-    list_of_children_to_add = set()
-    for elem in elem_list:
-        list_of_children_to_add.update(get_all_defined_required_children_for_elem(elem))
-
-    return list_of_children_to_add
-
-
-def add_inherited_children(list_of_children_to_add, path, nxdl_root, template):
-    """Takes a list of child names and appends them to template for a given path.
-
-    .. deprecated::
-        TODO: remove, not used anymore.
-    """
-    for child in list_of_children_to_add:
-        child_path = f"{path}/{child}"
-        if child_path not in template.keys():
-            optional_parent = check_for_optional_parent(child_path, nxdl_root)
-            optionality = (
-                "required" if optional_parent == "<<NOT_FOUND>>" else "optional"
-            )
-            template[optionality][f"{path}/{child}"] = None
-    return template
 
 
 def _node_template_segment(node: NexusNode) -> str:
@@ -618,16 +459,6 @@ def generate_template_from_nxdl(
     _walk_nexus_tree_for_template(tree, template, path)
 
 
-def get_required_string(elem):
-    """Return nicely formatted optionality string for an NXDL XML element.
-
-    .. deprecated::
-        Use ``NexusNode.optionality`` instead.
-        TODO: remove once all callers (including nexus.py HandleNexus) are migrated.
-    """
-    return nexus_get_required_string(elem)[2:-2].lower()
-
-
 def convert_nexus_to_caps(nexus_name: str) -> str:
     """Convert a NeXus class name like ``"NXentry"`` to its uppercase concept ``"ENTRY"``.
 
@@ -643,17 +474,6 @@ def _contains_uppercase(field_name: str | None) -> bool:
     if field_name is None:
         return False
     return any(char.isupper() for char in field_name)
-
-
-def convert_nexus_to_suggested_name(nexus_name: str) -> str:
-    """Suggest an HDF5 instance name from a NeXus class name.
-
-    .. deprecated::
-        TODO: remove together with get_nxdl_name_from_elem.
-    """
-    if _contains_uppercase(nexus_name):
-        return nexus_name
-    return nexus_name[2:]
 
 
 def _convert_data_converter_entry_to_nxdl_path_entry(entry) -> str | None:
@@ -859,20 +679,6 @@ def save_hdf5_paths_to_json(
         json.dump(paths_dict, json_file, indent=indent, ensure_ascii=False)
 
     return output_file_path
-
-
-def is_value_valid_element_of_enum(value, elem_list) -> tuple[bool, list]:
-    """Checks whether a value has to be specific from the NXDL enumeration and returns options.
-
-    .. deprecated::
-        Use ``NexusNode.items`` and ``NexusNode.open_enum`` directly.
-        TODO: remove, not used anymore
-    """
-    for elem in elem_list:
-        enums = get_enums(elem)
-        if enums is not None:
-            return value in enums, enums
-    return True, []
 
 
 def is_valid_data_type(value: Any, accepted_types: Sequence) -> bool:
@@ -1604,143 +1410,6 @@ def path_in_data_dict(nxdl_path: str, data_keys: tuple[str, ...]) -> list[str]:
     return found_keys
 
 
-def check_for_optional_parent(path: str, nxdl_root: ET._Element) -> str:
-    """Finds a parent in the branch that is optional and returns its path or <<NOT_FOUND>>.
-
-    .. deprecated::
-        Use NexusNode parent chain with ``optionality`` checks instead.
-        TODO: remove together with only caller ``add_inherited_children``
-    """
-    parent_path = path.rsplit("/", 1)[0]
-
-    if parent_path == "":
-        return "<<NOT_FOUND>>"
-
-    parent_nxdl_path = convert_data_converter_dict_to_nxdl_path(parent_path)
-    elem = get_node_at_nxdl_path(nxdl_path=parent_nxdl_path, elem=nxdl_root)
-
-    if nexus_get_required_string(elem) in ("<<OPTIONAL>>", "<<RECOMMENDED>>"):
-        return parent_path
-
-    return check_for_optional_parent(parent_path, nxdl_root)
-
-
-def is_node_required(nxdl_key, nxdl_root):
-    """Checks whether a node at given nxdl path is required.
-
-    .. deprecated::
-        Use ``NexusNode.optionality == "required"`` instead.
-        TODO: remove together with only caller ``all_required_children_are_set``
-    """
-    if nxdl_key[nxdl_key.rindex("/") + 1 :] == "@units":
-        return False
-    if nxdl_key[nxdl_key.rindex("/") + 1] == "@":
-        nxdl_key = (
-            nxdl_key[0 : nxdl_key.rindex("/") + 1]
-            + nxdl_key[nxdl_key.rindex("/") + 2 :]
-        )
-    node = get_node_at_nxdl_path(nxdl_key, elem=nxdl_root, exc=False)
-    return nexus_get_required_string(node) == "<<REQUIRED>>"
-
-
-def all_required_children_are_set(optional_parent_path, data, nxdl_root):
-    """Walks over optional parent's children and makes sure all required ones are set.
-
-    .. deprecated::
-        Use NexusNode tree traversal with optionality checks instead.
-        TODO: remove, not called anymore
-    """
-    for key in data:
-        if key in data["lone_groups"]:
-            continue
-        nxdl_key = convert_data_converter_dict_to_nxdl_path(key)
-        name = nxdl_key[nxdl_key.rfind("/") + 1 :]
-        renamed_path = f"{optional_parent_path}/{name}"
-        if (
-            nxdl_key[: nxdl_key.rfind("/")]
-            == convert_data_converter_dict_to_nxdl_path(optional_parent_path)
-            and is_node_required(nxdl_key, nxdl_root)
-            and (renamed_path not in data or data[renamed_path] is None)
-        ):
-            return False
-
-    return True
-
-
-def is_nxdl_path_a_child(nxdl_path: str, parent: str):
-    """Takes an NXDL path for an element and an NXDL parent and confirms it is a child.
-
-    .. deprecated::
-        Use NexusNode parent-child relations via anytree instead.
-        TODO: remove, not called anymore
-    """
-    while nxdl_path.rfind("/") != -1:
-        nxdl_path = nxdl_path[0 : nxdl_path.rfind("/")]
-        if parent == nxdl_path:
-            return True
-    return False
-
-
-def is_group_part_of_path(path_to_group: str, path_of_entry: str) -> bool:
-    """Returns true if a group is contained in a path.
-
-    .. deprecated::
-        TODO: remove together with only caller ``does_group_exist``
-    """
-    tokens_group = path_to_group.split("/")
-    tokens_entry = convert_data_converter_dict_to_nxdl_path(path_of_entry).split("/")
-
-    if len(tokens_entry) < len(tokens_group):
-        return False
-
-    for tog, toe in zip(tokens_group, tokens_entry):
-        if tog != toe:
-            return False
-
-    return True
-
-
-def does_group_exist(path_to_group, data):
-    """Returns True if the group or any children are set.
-
-    .. deprecated::
-        TODO: remove, not called anymore
-    """
-    path_to_group = convert_data_converter_dict_to_nxdl_path(path_to_group)
-    for path in data:
-        if is_group_part_of_path(path_to_group, path) and data[path] is not None:
-            return True
-    return False
-
-
-def get_concept_basepath(path: str) -> str:
-    """Get the concept path from the path.
-
-    .. deprecated::
-        Use ``NexusNode.concept_path`` instead.
-        TODO: remove, not called anymore
-    """
-    path_list = path.split("/")
-    concept_path = []
-    for p in path_list:
-        if re.search(r"[A-Z]", p):
-            concept_path.append(p)
-    return "/" + "/".join(concept_path)
-
-
-def get_first_group(root):
-    """Helper function to get the actual first group element from the NXDL.
-
-    .. deprecated::
-        Use ``generate_tree_from`` to build a NexusNode tree instead of walking raw NXDL XML.
-        TODO: remove, not called anymore
-    """
-    for child in root:
-        if remove_namespace_from_tag(child.tag) == "group":
-            return child
-    return root
-
-
 def check_for_valid_atom_types(atoms: str | list):
     """Check for whether atom exists in periodic table."""
 
@@ -1938,24 +1607,6 @@ def transform_to_intended_dt(str_value: Any) -> Any | None:
     return str_value
 
 
-def nested_dict_to_slash_separated_path(
-    nested_dict: dict, flattened_dict: dict, parent_path=""
-):
-    """Convert nested dict into slash separated path upto certain level.
-
-    .. deprecated::
-        TODO: remove — no known callers outside this module.
-    """
-    sep = "/"
-
-    for key, val in nested_dict.items():
-        path = parent_path + sep + key
-        if isinstance(val, dict):
-            nested_dict_to_slash_separated_path(val, flattened_dict, path)
-        else:
-            flattened_dict[path] = val
-
-
 def _decode_bytes_scalar(value: Any, encoding: str) -> Any:
     """Decode scalar byte-like values and keep all other scalars unchanged."""
     if isinstance(value, (bytes, np.bytes_)):
@@ -1999,19 +1650,3 @@ def decode_if_bytes(value: Any, encoding: str = "utf-8") -> Any:
         return value
 
     return _decode_bytes_recursive(value, encoding)
-
-
-def validate_data_dict(*args, **kwargs):
-    """Backwards-compatibility shim.
-
-    Defined here (rather than via the __init__.py monkey-patch) to break a circular
-    import that arises when nexus.nexus_tree moved out of the dataconverter package:
-      nexus.nexus_tree → dataconverter.helpers → dataconverter.__init__ → validation → nexus.nexus_tree
-
-    .. deprecated::
-        TODO: marked for deprecation, remove in future release.
-
-    """
-    from pynxtools.dataconverter.validation import validate_data_dict as _impl
-
-    return _impl(*args, **kwargs)
