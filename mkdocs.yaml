@@ -63,6 +63,7 @@ plugins:
   - markdown-exec
   - macros:
       module_name: src/pynxtools/mkdocs
+  - glightbox
 
 theme:
   name: material
