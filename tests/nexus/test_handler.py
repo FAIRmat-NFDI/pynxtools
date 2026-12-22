@@ -359,3 +359,15 @@ def test_handler_alias_outside_ancestors_is_visited():
     visitor = _RecordingVisitor()
     NexusFileHandler(f, is_open=True).process(visitor)
     assert visitor.visited == ["", "a", "a/value", "b", "b/value"]
+
+
+def test_handler_external_link_to_ancestor_is_not_entered(tmp_path):
+    """An external link that points to an ancestor in the same file ends the walk."""
+    file_path = tmp_path / "external_cycle.h5"
+    with h5py.File(file_path, "w") as f:
+        f.create_group("a/b")
+        f["a/b/back"] = h5py.ExternalLink(str(file_path), "/a")
+
+    visitor = _RecordingVisitor()
+    NexusFileHandler(str(file_path)).process(visitor)
+    assert visitor.visited == ["", "a", "a/b", "a/b/back"]
