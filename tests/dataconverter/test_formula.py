@@ -209,6 +209,22 @@ def test_formula_with_units(formula, expected_value, expected_unit):
             True,
             id="no-time-zone-warns",
         ),
+        pytest.param(
+            1765375200,
+            "unix",
+            None,
+            "2025-12-10T14:00:00+00:00",
+            False,
+            id="unix-time-is-written-in-utc",
+        ),
+        pytest.param(
+            "1765375200",
+            "unix",
+            "Europe/Berlin",
+            "2025-12-10T15:00:00+01:00",
+            False,
+            id="unix-time-as-text-in-a-time-zone",
+        ),
     ],
 )
 def test_parse_datetime(pynx_caplog, value, date_format, timezone, expected, warns):
