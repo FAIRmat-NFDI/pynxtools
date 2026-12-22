@@ -19,6 +19,11 @@ class NexusParserEntryPoint(ParserEntryPoint):
         return NexusParser(**self.dict())
 
 
+# Both parsers match the same files. NOMAD tries the lowest order first.
+# TODO: Change the order of the parsers once the new parser is stable and
+# the old one is deprecated.
+
+
 nexus_parser = NexusParserEntryPoint(
     name="pynxtools parser",
     description="A parser for nexus files.",
@@ -27,6 +32,7 @@ nexus_parser = NexusParserEntryPoint(
     aliases=[
         "pynxtools.nomad.entrypoints:nexus_parser",
     ],
+    matching_order=0,
 )
 
 
@@ -45,4 +51,5 @@ nexus_parser_v2 = NexusParserV2EntryPoint(
     ),
     mainfile_name_re=r".*\.nxs",
     mainfile_mime_re="application/x-hdf*",
+    matching_order=1,
 )
