@@ -121,7 +121,25 @@ def test_config_file(config):
     assert_valid_config(config, "NXfoo")
 ```
 
-Keys that are not in the application definition are allowed in NeXus, but they are reported too. Pass `ignore_undocumented=True` to leave them out. Pass `reader="foo"` with the name of your reader to also allow its own prefixes and to check that your reader supports `NXfoo`.
+Keys that are not in the application definition are allowed in NeXus, but they are reported too. Pass `ignore_undocumented=True` to leave them out.
+
+By default, the check knows the prefixes of the `MultiFormatReader`, such as `@attrs` and `@data`. A reader can also declare its own prefixes by adding them to `self.callbacks.special_key_map`:
+
+```python
+class FooReader(MultiFormatReader):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # "@foo:path" in a config file now calls self.get_foo(key, path).
+        self.callbacks.special_key_map["@foo"] = self.get_foo
+```
+
+The check does not know which reader uses a config file, so it would report `@foo` as an unknown prefix. Pass the name of your reader, and the check also allows the prefixes of this reader:
+
+```python
+assert_valid_config(config, "NXfoo", reader="foo")
+```
+
+With a reader, the check also makes sure that the reader supports the application definition, here `NXfoo`.
 
 ## How to write an integration test for a NOMAD example in a reader plugin
 
