@@ -157,7 +157,6 @@ tomography = "pynxtools.nomad.metainfo:tomography"
 microstructure = "pynxtools.nomad.metainfo:microstructure"
 neutron = "pynxtools.nomad.metainfo:neutron"
 scan = "pynxtools.nomad.metainfo:scan"
-nexus_parser_v2 = "pynxtools.nomad.parsers:nexus_parser_v2"
 nexus_app_v2 = "pynxtools.nomad.apps.app_v2:nexus_app_v2"
 
 [project.scripts]

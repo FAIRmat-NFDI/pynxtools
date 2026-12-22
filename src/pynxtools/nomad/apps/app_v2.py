@@ -45,7 +45,7 @@ nexus_app_v2 = AppEntryPoint(
         # Longer description that can also use markdown
         readme=(
             "Searches NeXus entries parsed using the generated Python metainfo classes "
-            "(nexus_parser_v2)."
+            "(``legacy_parser: false``)."
         ),
         # If you want to use quantities from a custom schema, you need to load
         # the search quantities from it first here. Note that you can use a glob
