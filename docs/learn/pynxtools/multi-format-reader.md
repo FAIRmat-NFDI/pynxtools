@@ -430,6 +430,58 @@ class MyDataReader(MultiFormatReader):
 
     This works for every reader, not only for the MultiFormatReader, and also for values from `post_process`.
 
+- **Formulas**: A formula calculates a value from other values. Write `@formula:`, then the calculation. Put each value that you use inside `${...}`.
+
+  Example: the pulse energy of a pulsed laser is its average power divided by its repetition rate.
+  ```json
+  "/ENTRY/INSTRUMENT[instrument]/laser/pulse_energy": "@formula:${@attrs:laser/power} / ${@attrs:laser/rep_rate}",
+  "/ENTRY/INSTRUMENT[instrument]/laser/pulse_energy/@units": "mJ"
+  ```
+  If the input file specifies an average laser power of 2 W and a repetition rate of 1000 Hz, the calculated pulse energy of 2 mJ is stored in the NeXus file.
+
+  **What can be referenced inside `${...}`**
+
+    - A lookup: `${@attrs:...}`, `${@data:...}` or `${@eln:...}`.
+    - A NeXus path from the same config file, e.g. `${/ENTRY/DATA[data]/energy}`.
+
+  **Supported formula syntax**
+
+    - Numbers, `+`, `-`, `*`, `/`, `**` (to the power of) and brackets.
+    - Square brackets make a list. Example: `"@formula:[${@attrs:extent_x}, ${@attrs:extent_y}]"` writes both values together as one array.
+    - These functions: `mean`, `sum`, `min`, `max`, `abs`, `sqrt`, `exp`, `log`, `log10`, `radians`, `degrees`, `sin`, `cos`, `tan`, `round`, and `convert_units`, `linspace` and `parse_datetime` (see below).
+    - Formula evaluation is restricted to the expressions, operators, and functions listed above. This prevents arbitrary code execution through formulas in configuration files.
+    - Formulas are still powerful: they change the values that are written to the NeXus file. Use them with care, and check the results.
+
+  **Units**
+
+    - A value gets the unit that the file has for it, in the key with `/@units` at the end. Example: if the file has 2 for `size_x` and `mm` for `size_x/@units`, then `${@data:size_x}` is 2 mm. This also works for a NeXus path, e.g. `${/ENTRY/size}` uses `/ENTRY/size/@units`. If the unit is not known, you get a warning, and the number is used without a unit. A unit without a dimension, e.g. `1` for a count, is left out, so the count can be used in `linspace`.
+    - A plain number that is added to or subtracted from a value with a unit gets that unit. Example: with an energy of 100 eV, `${@data:energy} - 5` gives 95 eV. The same in a list: `[${@data:size_x}, 3]` gives `[2, 3] mm`. If you mean another unit, give the number its unit: `${@data:energy} - convert_units(5, 'meV', 'meV')`.
+    - For values in `degC` or `degF`, an added number is a difference: 20 degC + 5 gives 25 degC. Two such values can only be subtracted or averaged, e.g. `mean([${@attrs:t1}, ${@attrs:t2}])`. For other calculations, convert them to `K` first.
+    - A value with a unit keeps it in the calculation. In the example, 2 W divided by 1000 Hz gives 0.002 W/Hz, which is the same as 2 mJ. Because the config file asks for `mJ`, the result is converted and written as 2 mJ. Without the `@units` key, it would be written as 0.002 with the unit `watt / hertz`.
+    - `convert_units(value, from_unit, to_unit)` gives a plain number a unit and converts it. Example: `"@formula:convert_units(${@attrs:HV}, 'V', 'kV')"` turns 30000 into 30 kV. Write the units in quotes. A unit can also come from the file, e.g. `${@attrs:HV_unit}`.
+    - A unit must be short and simple: at most 100 characters, and a power must be a plain number from -25 to 25, e.g. `m**3`. If not, the formula gives a warning and no value.
+    - In a list, either every value has a unit, or none has. The list gets the unit of the first value: 2 mm and 3 cm become 2 mm and 30 mm.
+
+  **Angles**
+
+    - `sin`, `cos` and `tan` expect radians. For an angle in degrees, use `radians(...)` first: `cos(radians(${@attrs:angle}))`. If the value already has the unit `deg`, this is not needed.
+    - Example, the Stokes vector of light with the polarization angle `psi` in degrees: `"@formula:[1, cos(2 * radians(${@attrs:psi})), sin(2 * radians(${@attrs:psi})), 0]"`.
+
+  **Other functions**
+
+    - `linspace(start, stop, number)` makes evenly spaced values, based on numpy.linspace. Example: `linspace(0, 1, 3)` gives 0, 0.5 and 1. `start` and `stop` must be single numbers, and `start` can be larger than `stop`.
+    - `parse_datetime(time, format, time_zone)` writes a time in the ISO 8601 form. Example: `"@formula:parse_datetime(${@attrs:start}, '%d.%m.%Y %H:%M', 'Europe/Berlin')"` turns `10.12.2026 15:00` into `2026-12-10T15:00:00+01:00`. The time zone is only used if the time has none. Without any time zone, the time is written without one, and you get a warning.
+
+  **Good to know**
+
+    - Formulas are calculated after all other keys. So a formula can use a NeXus path from anywhere in the config file. This also works for the result of another formula: a formula that is needed is calculated first. Formulas that need each other in a loop, e.g. `a` needs `b` and `b` needs `a`, give a warning and no value. The same happens if more than 20 formulas wait for each other in a chain.
+    - If a value in `${...}` is missing, the formula gives no value, like a lookup that finds nothing. `"!"` and lists of options work as usual.
+    - Numbers that are stored as text in a file, e.g. `"3.5"`, are used as numbers. Other text cannot be used in a calculation.
+    - A formula must give a number, a list of numbers or a value with a unit. If it gives anything else, e.g. a text, you get a warning and no value. Only `parse_datetime` gives a text: the date.
+    - Limits keep the time and memory of a formula small: exponents go from -25 to 25, `linspace` makes at most 1,000,000 values, and two arrays are only combined value by value. A result that is too large or not defined, e.g. `exp(1000)` or `log(0)`, gives a warning and no value.
+    - In a key with `*`, only the `*` inside `${...}` is replaced, e.g. `"AXISNAME[*]": "@formula:${@data:*.values} * 1000"`. The `*` outside still means "times".
+    - A formula with a mistake, e.g. a missing bracket or an unknown function, gives a warning and no value.
+
 ## Last steps on the filled template
 
 ```python title="multi/reader.py"

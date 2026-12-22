@@ -68,7 +68,7 @@ from pynxtools.nexus.utils import (
     remove_namespace_from_tag,
     strip_nx_prefix,
 )
-from pynxtools.units import to_ureg_quantity, ureg
+from pynxtools.units import check_unit, to_ureg_quantity, ureg
 
 logger = logging.getLogger("pynxtools")
 
@@ -995,6 +995,8 @@ def convert_quantities(data: MutableMapping[str, Any]) -> None:
             pass
         if target_unit is not None:
             try:
+                # The unit can come from a file, e.g. "@attrs:unit".
+                check_unit(str(target_unit))
                 value = value.to(target_unit)
             except (pint.errors.PintError, AttributeError, TypeError, ValueError):
                 logger.warning(
