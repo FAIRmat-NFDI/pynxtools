@@ -85,9 +85,54 @@ You can find more details about this technicality here [Learn → pynxtools → 
 
 The key quantities indexed by the NeXus normalizer depend on the application definition: common entries include technique name (`definition`), sample identifiers, start time, and instrument names.
 
+### Selecting entry points in nomad.yaml
+
+NOMAD loads all installed plugin entry points by default. Use `include` and `exclude` in `plugins.entry_points` to select entry points by their `module:name` ID.
+
+`pynxtools` currently provides two setups for NOMAD. The *legacy* setup is the original NeXus integration, with a parser that reads files directly and a schema compiled from the NeXus definitions. The *annotation-based* setup replaces it. It builds on the same `NexusNode` tree as the validator, creates one entry for each `NXentry`, and uses a schema generated from the NeXus definitions that follows the NeXus-NOMAD metainfo design decisions. This replaces the legacy parser's separate XML-based code path. 
+
+During the transition phase, both setups are kept. They are mutually exclusive and one of them should be chose. The legacy setup is still the default and stays during the transition so that existing entries remain readable.
+
+The legacy setup uses these entry points:
+
+| Entry point | Purpose |
+| --- | --- |
+| `pynxtools.nomad.parsers:nexus_parser` | Parser with `legacy_parser: true` (default). |
+| `pynxtools.nomad.schema_packages:nexus_schema` | Legacy schema. |
+| `pynxtools.nomad.apps:nexus_app` | Legacy app. |
+
+The new setup uses these entry points:
+
+| Entry point | Purpose |
+| --- | --- |
+| `pynxtools.nomad.parsers:nexus_parser` | Parser with `legacy_parser: false`. |
+| `pynxtools.nomad.metainfo:nexus_base_classes` | Generated schema for all base classes. |
+| `pynxtools.nomad.metainfo:nexus_applications` | Generated schema for all application definitions. |
+| `pynxtools.nomad.apps.app_v2:nexus_app_v2` | App for the generated schema. |
+
+The entry point `nexus_applications` contains all application definitions. To load only some techniques, replace it with the per-technique packages, for example `pynxtools.nomad.metainfo:em` or `pynxtools.nomad.metainfo:photoemission`. Each package is listed in `pyproject.toml`.
+
+Example for the annotation-based setup:
+
+```yaml
+plugins:
+  entry_points:
+    include:
+      - "pynxtools.nomad.parsers:nexus_parser"
+      - "pynxtools.nomad.metainfo:nexus_base_classes"
+      - "pynxtools.nomad.metainfo:photoemission"
+      - "pynxtools.nomad.apps.app_v2:nexus_app_v2"
+    options:
+      "pynxtools.nomad.parsers:nexus_parser":
+        legacy_parser: false
+```
+
+When you use `include`, NOMAD loads only the listed entry points. List the entry points of all other plugins that you need as well. Do not enable the legacy and the generated schema packages together unless you need to read old entries.
+
+
 ### Selecting the parser
 
-The entry point `nexus_parser` reads `.nxs` files with one of two parsers. The option `legacy_parser` selects the parser. The value `true` selects the legacy parser with the legacy schema. The value `false` selects the annotation-based parser with the generated schema. The default is `true`.
+The entry point `nexus_parser` reads `.nxs` files with one of two parsers. The option `legacy_parser` selects the parser. The value `true` selects the legacy parser with the legacy schema. The value `false` selects the annotation-based parser with the auto-generated schema. The default is `true`.
 
 Set the option in `nomad.yaml`:
 
@@ -100,6 +145,25 @@ plugins:
 ```
 
 The option selects the parser only. The schema packages are separate entry points. Enable the schema packages that match the selected parser. Reprocessing an upload matches its files again and uses the selected parser. Entries that you do not reprocess keep the legacy schema.
+
+#### Entries stored under a removed parser ID
+
+Earlier versions registered the annotation-based parser as `pynxtools.nomad.parsers:nexus_parser_v2`. NOMAD stores the parser id in each entry. When you reprocess an unpublished upload, NOMAD skips entries whose stored parser id is not registered, without a warning. The upload then finishes without parsing these entries.
+
+To reprocess such uploads, register the old ID as an alias of `nexus_parser`. A custom `aliases` list replaces the default list, so also list the default alias:
+
+```yaml
+plugins:
+  entry_points:
+    options:
+      "pynxtools.nomad.parsers:nexus_parser":
+        legacy_parser: false
+        aliases:
+          - "pynxtools.nomad.entrypoints:nexus_parser"
+          - "pynxtools.nomad.parsers:nexus_parser_v2"
+```
+
+Restart NOMAD after you change `nomad.yaml`. Remove the alias when no entry uses the old id.
 
 ### Files with several NXentry groups
 
