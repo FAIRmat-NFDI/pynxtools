@@ -4,7 +4,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for turning nested config files (as used by pynxtools-spm) into flat ones."""
+"""Tests for turning nested config files (as used by pynxtools-spm) into flat ones.
+
+.. deprecated::
+    These tests are removed together with ``legacy_configs.py``, once
+    pynxtools-spm uses the MultiFormatReader.
+"""
 
 import pytest
 

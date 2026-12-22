@@ -235,12 +235,22 @@ def parse_datetime(
 
     ``date_format`` is the format of the text, e.g. ``"%d.%m.%Y %H:%M:%S"``
     for ``"10.12.2026 15:00:00"``. Without it, the text must be ISO 8601.
+    The format ``"unix"`` means seconds since 1970-01-01 UTC, e.g.
+    ``1765375200``.
 
     The time zone is never guessed. A time zone in the value is kept.
     Otherwise ``timezone`` is used, e.g. ``"Europe/Berlin"``. Without either,
-    the time is written without a time zone, and a warning is logged.
+    the time is written without a time zone, and a warning is logged. A unix
+    time is the same moment everywhere, so without ``timezone`` it is
+    written in UTC.
     """
     text = str(value)
+    if date_format == "unix":
+        try:
+            zone = ZoneInfo(timezone or "UTC")
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Unknown time zone {timezone!r}.") from exc
+        return datetime.datetime.fromtimestamp(float(text), tz=zone).isoformat()
     if date_format is None:
         moment = datetime.datetime.fromisoformat(text)
     else:

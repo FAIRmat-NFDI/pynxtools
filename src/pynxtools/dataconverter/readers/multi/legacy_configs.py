@@ -11,6 +11,12 @@ functions here turn such a config into a normal MultiFormatReader config.
 They also return notes: one sentence for each part that could not be
 turned into config keys, because the reader fills it in Python. A person
 should read the notes and check the new config before using it.
+
+.. deprecated::
+    This module is only there to move pynxtools-spm and pynxtools-em to the
+    MultiFormatReader. Once both use it, this module and its tests
+    (``test_legacy_configs.py``, ``test_legacy_functor_configs.py``) are
+    removed. No other pynxtools code depends on it.
 """
 
 import re
@@ -230,6 +236,8 @@ def convert_functor_configs(
     - ``"prefix_src"``: the start of each place in the read data, or a list
       of such starts (the last one that has a value is used).
     - ``"use"``: fixed values, e.g. ``("fabrication/vendor", "FEI")``.
+    - ``"unix_to_iso8601"``: unix times, e.g. ``("start_time", "Time")``,
+      which become ``parse_datetime`` formulas.
     - ``"map"`` and ``"map_to_<type>"``, e.g. ``"map_to_f8"``: values from
       the read data. The type is left out, because the validation converts
       each value to the type of the NeXus definition. An entry is one of:
@@ -285,7 +293,9 @@ def convert_functor_configs(
                 if functor == "use":
                     for entry in entries:
                         convert_use(entry, target, add, note)
-                elif functor == "map" or functor.startswith("map_to_"):
+                elif functor in ("map", "unix_to_iso8601") or functor.startswith(
+                    "map_to_"
+                ):
                     for entry in entries:
                         convert_map(entry, functor, target, source, prefix, add, note)
                 else:
@@ -354,7 +364,7 @@ def convert_map(
     add: Callable[..., None],
     note: Callable[[str], None],
 ) -> None:
-    """Turn an entry of ``"map"`` or ``"map_to_<type>"``, e.g. ``"map_to_f8"``."""
+    """Turn an entry of ``"map"``, ``"map_to_<type>"`` or ``"unix_to_iso8601"``."""
     if isinstance(entry, str):
         entry = (entry, entry)
     if not (isinstance(entry, tuple) and isinstance(entry[0], str)):
@@ -392,7 +402,17 @@ def convert_map(
             and all(isinstance(p, str) for p in part)
         )
 
-    if len(entry) == 2 and isinstance(entry[1], str):
+    if functor == "unix_to_iso8601":
+        # A unix time, e.g. ("start_time", "Time") or with a time zone,
+        # e.g. ("start_time", "Time", "Europe/Berlin"). pynxtools-em uses UTC
+        # if no time zone is given.
+        if len(entry) in (2, 3) and all(isinstance(part, str) for part in entry):
+            timezone = entry[2] if len(entry) == 3 else "UTC"
+            formula = f"parse_datetime({values(entry[1])}, 'unix', '{timezone}')"
+            add(key, f"@formula:{formula}")
+        else:
+            note(f"{key} is left out: {entry!r} is not understood.")
+    elif len(entry) == 2 and isinstance(entry[1], str):
         add(key, lookup(entry[1]))
     elif len(entry) == 2 and is_places(entry[1]) and functor in ("map", "map_to_str"):
         # pynxtools-em joins texts with ", ", which a formula cannot do.

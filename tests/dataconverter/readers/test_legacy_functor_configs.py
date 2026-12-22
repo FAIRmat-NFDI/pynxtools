@@ -4,7 +4,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for turning the config dicts of pynxtools-em into flat config files."""
+"""Tests for turning the config dicts of pynxtools-em into flat config files.
+
+.. deprecated::
+    These tests are removed together with ``legacy_configs.py``, once
+    pynxtools-em uses the MultiFormatReader.
+"""
 
 import pytest
 
@@ -137,6 +142,22 @@ NX_DIMENSIONLESS = NoUnit()
             {"/ENTRY/instrument/model": "['@attrs:Model', 'unknown']"},
             id="fixed-value-before-a-lookup-is-the-fallback",
         ),
+        pytest.param(
+            {"unix_to_iso8601": [("start_time", "Time")]},
+            {
+                "/ENTRY/instrument/start_time": "@formula:parse_datetime("
+                "${@attrs:Time}, 'unix', 'UTC')"
+            },
+            id="unix-time",
+        ),
+        pytest.param(
+            {"unix_to_iso8601": [("start_time", "Time", "Europe/Berlin")]},
+            {
+                "/ENTRY/instrument/start_time": "@formula:parse_datetime("
+                "${@attrs:Time}, 'unix', 'Europe/Berlin')"
+            },
+            id="unix-time-with-a-time-zone",
+        ),
     ],
 )
 def test_convert_functor_configs(parts, expected):
@@ -228,9 +249,9 @@ def test_unknown_prefix():
             id="texts-joined-in-python",
         ),
         pytest.param(
-            {"unix_to_iso8601": [("start_time", "Time")]},
-            "/ENTRY/instrument: unix_to_iso8601 is left out: it is filled in Python.",
-            id="time-stamp",
+            {"sha256": [("checksum", "File")]},
+            "/ENTRY/instrument: sha256 is left out: it is filled in Python.",
+            id="checksum",
         ),
         pytest.param(
             {"map_to_f8": [("voltage", "HV", "V")]},

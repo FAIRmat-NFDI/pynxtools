@@ -289,13 +289,13 @@ becomes:
 
 The fixed value from `use` is written as it is. The voltage is read from `EBeam/HV` in kilovolt and converted to volt, so the new config file uses a formula for it. If the unit in the data and the unit in the file are the same, no formula is needed: the value is a normal lookup such as `"@attrs:EBeam/HV"`, and the unit goes to `@units`. The type in `map_to_f8`, `map_to_str` and so on is left out, because the validation already converts each value to the type that the NeXus definition asks for.
 
-Some entries read more than one place. A list of places, such as `["X", "Y", "Z"]` for a position, becomes a formula that puts the values into one array: `"@formula:[${@attrs:X}, ${@attrs:Y}, ${@attrs:Z}]"`. An entry can also read its unit from the data, e.g. `("voltage", ureg.volt, "HV/value", "HV/unit")`. This becomes `"@formula:convert_units(${@attrs:HV/value}, ${@attrs:HV/unit}, 'volt')"`.
+Some entries read more than one place. A list of places, such as `["X", "Y", "Z"]` for a position, becomes a formula that puts the values into one array: `"@formula:[${@attrs:X}, ${@attrs:Y}, ${@attrs:Z}]"`. An entry can also read its unit from the data, e.g. `("voltage", ureg.volt, "HV/value", "HV/unit")`. This becomes `"@formula:convert_units(${@attrs:HV/value}, ${@attrs:HV/unit}, 'volt')"`. A unix time stamp in `unix_to_iso8601` becomes a formula as well: `("start_time", "Time")` turns into `"@formula:parse_datetime(${@attrs:Time}, 'unix', 'UTC')"`.
 
 The old reader sets a key again each time it finds a value, so the last value it finds wins. The MultiFormatReader works the other way round: in a list of choices, the first value it finds wins. That is why a list in `prefix_src`, or the same key in two entries, becomes a list of choices with the last one first.
 
 In the old format, every `*` is replaced by a number while the reader runs. `ENTRY[entry*]` becomes `ENTRY`, because the MultiFormatReader fills `/ENTRY/` once for each entry anyway. One more `*`, as in `eventID[event*]`, stays in the key, and the place in the data gets `*/` in front, e.g. `"@attrs:*/EBeam/HV"`. The MultiFormatReader then fills one key for each name it finds and puts the same name in both places, so the reader can tell which event a value belongs to.
 
-A few parts cannot be written in the new format, so they are left out and listed in `notes`. These are time stamps (`unix_to_iso8601`), texts that the old reader joins with `", "`, and keys with two more `*`, or with a `*` both in the key and in the place in the data. As with the nested format, the reader still has to fill these parts in its Python code, so nothing is lost. Always read the notes before you use the new config file.
+A few parts cannot be written in the new format, so they are left out and listed in `notes`. These are texts that the old reader joins with `", "`, and keys with two more `*`, or with a `*` both in the key and in the place in the data. As with the nested format, the reader still has to fill these parts in its Python code, so nothing is lost. Always read the notes before you use the new config file.
 
 !!! warning
 
@@ -511,7 +511,7 @@ class MyDataReader(MultiFormatReader):
   **Other functions**
 
     - `linspace(start, stop, number)` makes evenly spaced values, based on numpy.linspace. Example: `linspace(0, 1, 3)` gives 0, 0.5 and 1. `start` and `stop` must be single numbers, and `start` can be larger than `stop`.
-    - `parse_datetime(time, format, time_zone)` writes a time in the ISO 8601 form. Example: `"@formula:parse_datetime(${@attrs:start}, '%d.%m.%Y %H:%M', 'Europe/Berlin')"` turns `10.12.2026 15:00` into `2026-12-10T15:00:00+01:00`. The time zone is only used if the time has none. Without any time zone, the time is written without one, and you get a warning.
+    - `parse_datetime(time, format, time_zone)` writes a time in the ISO 8601 form. Example: `"@formula:parse_datetime(${@attrs:start}, '%d.%m.%Y %H:%M', 'Europe/Berlin')"` turns `10.12.2026 15:00` into `2026-12-10T15:00:00+01:00`. The time zone is only used if the time has none. Without any time zone, the time is written without one, and you get a warning. For a unix time stamp (seconds since 1970), use the format `'unix'`: `"@formula:parse_datetime(${@attrs:time}, 'unix', 'Europe/Berlin')"`. A unix time stamp is the same moment everywhere, so without a time zone it is written in UTC.
 
   **Good to know**
 
