@@ -15,7 +15,6 @@ import pytest
 
 import pynxtools.dataconverter.convert as dataconverter
 from pynxtools.dataconverter.helpers import convert_quantities
-from pynxtools.dataconverter.helpers import logger as pynx_logger
 from pynxtools.dataconverter.readers.base.reader import BaseReader
 from pynxtools.units import ureg
 
@@ -25,22 +24,6 @@ from pynxtools.units import ureg
 OTHER_UREG = pint.UnitRegistry()
 OTHER_UREG.define("parser_meter = 2 * meter")
 OTHER_UREG.formatter.default_format = "~P"
-
-
-@pytest.fixture
-def pynx_caplog(caplog):
-    """
-    Let caplog see the pynxtools messages.
-
-    The pynxtools logger does not pass its messages on, so caplog would
-    miss them otherwise.
-    """
-    pynx_logger.addHandler(caplog.handler)
-    caplog.set_level(logging.INFO, logger="pynxtools")
-    try:
-        yield caplog
-    finally:
-        pynx_logger.removeHandler(caplog.handler)
 
 
 @pytest.mark.parametrize(

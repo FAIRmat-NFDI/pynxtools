@@ -6,11 +6,8 @@
 
 """Tests for the shared version helpers of reader parsers."""
 
-import logging
-
 import pytest
 
-from pynxtools import logger as pynx_logger
 from pynxtools.dataconverter.readers.parsers.versioning import (
     format_version,
     format_version_ranges,
@@ -165,17 +162,6 @@ MIXED_RANGES = (
 def test_separate_ranges_for_numeric_and_lettered_versions(raw, expected):
     """The example from the docs: one range per kind of version."""
     assert is_version_supported(normalize_version(raw), MIXED_RANGES) == expected
-
-
-@pytest.fixture
-def pynx_caplog(caplog):
-    """caplog that also sees the pynxtools logger, which does not propagate."""
-    pynx_logger.addHandler(caplog.handler)
-    caplog.set_level(logging.INFO, logger="pynxtools")
-    try:
-        yield caplog
-    finally:
-        pynx_logger.removeHandler(caplog.handler)
 
 
 @pytest.mark.parametrize(

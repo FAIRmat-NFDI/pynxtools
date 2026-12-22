@@ -20,7 +20,6 @@ import logging
 
 import pytest
 
-from pynxtools import logger as pynx_logger
 from pynxtools.dataconverter import helpers
 from pynxtools.dataconverter.readers.multi.reader import (
     MultiFormatReader,
@@ -29,22 +28,6 @@ from pynxtools.dataconverter.readers.multi.reader import (
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
 from pynxtools.dataconverter.template import Template
-
-
-@pytest.fixture
-def pynx_caplog(caplog):
-    """
-    Let caplog see the pynxtools messages.
-
-    The pynxtools logger does not pass its messages on, so caplog would
-    miss them otherwise.
-    """
-    pynx_logger.addHandler(caplog.handler)
-    caplog.set_level(logging.INFO, logger="pynxtools")
-    try:
-        yield caplog
-    finally:
-        pynx_logger.removeHandler(caplog.handler)
 
 
 class ScanParser(FileParser):
