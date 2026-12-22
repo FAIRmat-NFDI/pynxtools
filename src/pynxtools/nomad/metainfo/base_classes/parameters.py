@@ -94,12 +94,14 @@ class Parameters(Object):
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/base_classes/NXparameters.html#nxparameters-parameter-field"
         ],
         variable=True,
+        flexible_unit=True,
         description=("A parameter that is used in or results from processing."),
         a_nexus_field=NeXusField(
             name="PARAMETER",
             type="NX_CHAR_OR_NUMBER",
             name_type="any",
             optionality="optional",
+            units="NX_ANY",
         ),
     )
     PARAMETER__units = Quantity(

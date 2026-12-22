@@ -604,7 +604,7 @@ class StxmData(Data):
         ),
         a_nexus_field=NeXusField(
             name="stxm_scan_type",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="required",
             enumeration=[

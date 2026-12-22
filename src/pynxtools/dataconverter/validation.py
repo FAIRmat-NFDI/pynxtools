@@ -791,7 +791,7 @@ class ValidationVisitor(NexusVisitor):
             ) is not None:
                 hints = {"transformation_type": transformation_type}
             is_valid_unit_for_node(node, units, units_path, hints)
-        elif units is not None:
+        elif units is not None and not node.allows_any_unit:
             if not self._ignore_undocumented and self._is_canonical_path(path):
                 collector.collect_and_log(
                     units_path,
@@ -2141,7 +2141,9 @@ def validate_dict_against(
 
                     continue
 
-                if node.nx_type != "field" or node.unit is None:
+                if node.nx_type != "field" or (
+                    node.unit is None and not node.allows_any_unit
+                ):
                     if not ignore_undocumented:
                         collector.collect_and_log(
                             not_visited_key,

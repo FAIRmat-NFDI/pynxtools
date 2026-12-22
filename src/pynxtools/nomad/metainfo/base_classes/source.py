@@ -23,7 +23,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from nomad.datamodel.hdf5 import HDF5Reference
 from nomad.datamodel.metainfo.annotations import (
     ELNAnnotation,
     ELNComponentEnum,
@@ -927,33 +926,20 @@ class SourceBunchPattern(Data):
     )
 
     title = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/base_classes/NXsource.html#nxsource-bunch-pattern-title-field"
         ],
         description=("name of the bunch pattern"),
         a_nexus_field=NeXusField(
             name="title",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="optional",
         ),
-    )
-    title__min = Quantity(
-        type=np.float64,
-        description="Minimum of title, computed over the full array at parse time.",
-    )
-    title__max = Quantity(
-        type=np.float64,
-        description="Maximum of title, computed over the full array at parse time.",
-    )
-    title__size = Quantity(
-        type=np.int64,
-        description="Number of elements of title in the HDF5 file.",
-    )
-    title__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of title in the HDF5 file.",
+        a_eln=ELNAnnotation(
+            component=ELNComponentEnum.StringEditQuantity,
+        ),
     )
 
     def normalize(self, archive: EntryArchive, logger: BoundLogger) -> None:

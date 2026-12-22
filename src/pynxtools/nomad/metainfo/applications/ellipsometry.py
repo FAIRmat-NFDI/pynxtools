@@ -660,7 +660,7 @@ class EllipsometryDataCollection(OpticalSpectroscopyData):
         ),
         a_nexus_field=NeXusField(
             name="data_type",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="recommended",
             enumeration=[
@@ -863,39 +863,24 @@ class EllipsometryDataCollection(OpticalSpectroscopyData):
         ),
     )
     varied_parameter_link = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/applications/NXellipsometry.html#nxellipsometry-entry-data-collection-varied-parameter-link-field"
         ],
+        shape=["*"],
         description=(
             "List of links to the values of the sensors. Add a link for each "
             "varied parameter (i.e. for each sensor)."
         ),
         a_nexus_field=NeXusField(
             name="varied_parameter_link",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="optional",
         ),
     )
-    varied_parameter_link__min = Quantity(
-        type=np.float64,
-        description="Minimum of varied_parameter_link, computed over the full array at parse time.",
-    )
-    varied_parameter_link__max = Quantity(
-        type=np.float64,
-        description="Maximum of varied_parameter_link, computed over the full array at parse time.",
-    )
-    varied_parameter_link__size = Quantity(
-        type=np.int64,
-        description="Number of elements of varied_parameter_link in the HDF5 file.",
-    )
-    varied_parameter_link__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of varied_parameter_link in the HDF5 file.",
-    )
     reference_data_link = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/applications/NXellipsometry.html#nxellipsometry-entry-data-collection-reference-data-link-field"
         ],
@@ -910,26 +895,13 @@ class EllipsometryDataCollection(OpticalSpectroscopyData):
         ),
         a_nexus_field=NeXusField(
             name="reference_data_link",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="optional",
         ),
-    )
-    reference_data_link__min = Quantity(
-        type=np.float64,
-        description="Minimum of reference_data_link, computed over the full array at parse time.",
-    )
-    reference_data_link__max = Quantity(
-        type=np.float64,
-        description="Maximum of reference_data_link, computed over the full array at parse time.",
-    )
-    reference_data_link__size = Quantity(
-        type=np.int64,
-        description="Number of elements of reference_data_link in the HDF5 file.",
-    )
-    reference_data_link__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of reference_data_link in the HDF5 file.",
+        a_eln=ELNAnnotation(
+            component=ELNComponentEnum.StringEditQuantity,
+        ),
     )
 
     def normalize(self, archive: EntryArchive, logger: BoundLogger) -> None:

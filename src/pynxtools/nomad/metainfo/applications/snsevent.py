@@ -812,18 +812,18 @@ class SnseventSnshistotool(Note):
         ),
     )
     date = Quantity(
-        type=Datetime,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/contributed_definitions/NXsnsevent.html#nxsnsevent-entry-snshistotool-date-field"
         ],
         a_nexus_field=NeXusField(
             name="date",
-            type="NX_DATE_TIME",
+            type="NX_CHAR",
             name_type="specified",
             optionality="required",
         ),
         a_eln=ELNAnnotation(
-            component=ELNComponentEnum.DateTimeEditQuantity,
+            component=ELNComponentEnum.StringEditQuantity,
         ),
     )
     description = Quantity(

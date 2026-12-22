@@ -410,6 +410,7 @@ class CalibrationFitFormulaInputs(Parameters):
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/base_classes/NXcalibration.html#nxcalibration-fit-formula-inputs-parameter-field"
         ],
         variable=True,
+        flexible_unit=True,
         description=(
             "The name of each ``PARAMETER`` is used as the symbol to be used in "
             "the ``fit_formula_description``, i.e., if the field name is "
@@ -421,6 +422,7 @@ class CalibrationFitFormulaInputs(Parameters):
             type="NX_CHAR_OR_NUMBER",
             name_type="any",
             optionality="optional",
+            units="NX_ANY",
         ),
     )
     PARAMETER__input_path = Quantity(
@@ -477,6 +479,7 @@ class CalibrationParameters(Parameters):
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/base_classes/NXcalibration.html#nxcalibration-calibration-parameters-an-field"
         ],
         variable=True,
+        flexible_unit=True,
         description=(
             "Use a0, a1, ..., an for the coefficients of a polynomial fit, "
             "corresponding to the values in the ``fit_formula_description``."
@@ -486,6 +489,7 @@ class CalibrationParameters(Parameters):
             type="NX_NUMBER",
             name_type="partial",
             optionality="optional",
+            units="NX_ANY",
         ),
     )
     scaling_factor = Quantity(

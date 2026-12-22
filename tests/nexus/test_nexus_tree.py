@@ -6,6 +6,7 @@
 
 from typing import Any, get_args
 
+import pytest
 from anytree import Resolver
 
 from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
@@ -118,3 +119,101 @@ def test_best_child_for_is_cached_per_node(monkeypatch):
         ("definition", "field", None, None),
         ("not_in_schema", "field", None, None),
     ]
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param("NXdata", ("AXISNAME",), True, id="char-or-number"),
+        pytest.param(
+            "NXparameters", ("PARAMETER",), False, id="char-or-number-with-category"
+        ),
+        pytest.param(
+            "NXtest", ("ENTRY", "optional_parent", "required_child"), True, id="int"
+        ),
+        pytest.param("NXtest", ("ENTRY", "program_name"), False, id="char"),
+        pytest.param(
+            "NXtest_extended",
+            ("ENTRY", "extended_field"),
+            False,
+            id="with-unit-category",
+        ),
+    ],
+)
+def test_allows_any_unit(nxdl, path, expected):
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.allows_any_unit is expected
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param("NXdata", ("title",), "NX_CHAR", id="named-field-without-type"),
+        pytest.param(
+            "NXdata", ("AXISNAME",), "NX_CHAR_OR_NUMBER", id="concept-with-type"
+        ),
+        pytest.param(
+            "NXtest", ("ENTRY", "NXODD_name", "type"), "NX_CHAR", id="narrows-axisname"
+        ),
+    ],
+)
+def test_dtype_of_field(nxdl, path, expected):
+    """A field without a type is NX_CHAR, also if it matches a concept with a type."""
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.dtype == expected
+
+
+def test_inheritance_needs_a_compatible_type():
+    """``title`` inherits from ``AXISNAME``, but not from the numeric ``DATA``."""
+    title = generate_tree_from("NXdata").search_add_child_for("title")
+    names = [elem.attrib["name"] for elem in title.inheritance]
+
+    assert "AXISNAME" in names
+    assert "DATA" not in names
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param(
+            "NXparameters", ("PARAMETER",), "NX_CHAR_OR_NUMBER", id="declared-with-type"
+        ),
+    ],
+)
+def test_inherited_concept_does_not_set_dtype(nxdl, path, expected):
+    """The type comes from the declaration of the concept, not from its inheritance."""
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.dtype == expected
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param("NXparameters", ("PARAMETER",), "NX_ANY", id="own-unit"),
+        pytest.param(
+            "NXapm",
+            (
+                "ENTRY",
+                "measurement",
+                "eventID",
+                "instrument",
+                "control",
+                "evaporation_control",
+            ),
+            None,
+            id="char-does-not-inherit-unit",
+        ),
+    ],
+)
+def test_unit_inheritance_needs_numeric_type(nxdl, path, expected):
+    """A unit from an inherited concept applies only to a numeric field."""
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.unit == expected

@@ -955,33 +955,20 @@ class Data(Object, basesections.ActivityResult):
         description="Number of dimensions of offset in the HDF5 file.",
     )
     title = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/base_classes/NXdata.html#nxdata-title-field"
         ],
         description=("Title for the plot."),
         a_nexus_field=NeXusField(
             name="title",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="optional",
         ),
-    )
-    title__min = Quantity(
-        type=np.float64,
-        description="Minimum of title, computed over the full array at parse time.",
-    )
-    title__max = Quantity(
-        type=np.float64,
-        description="Maximum of title, computed over the full array at parse time.",
-    )
-    title__size = Quantity(
-        type=np.int64,
-        description="Number of elements of title in the HDF5 file.",
-    )
-    title__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of title in the HDF5 file.",
+        a_eln=ELNAnnotation(
+            component=ELNComponentEnum.StringEditQuantity,
+        ),
     )
     x = Quantity(
         type=HDF5Reference,

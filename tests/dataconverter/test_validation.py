@@ -1775,13 +1775,20 @@ def format_error_message(msg: str) -> str:
         pytest.param(
             alter_dict(
                 TEMPLATE,
+                "/ENTRY[my_entry]/program_name/@units",
+                "s",
+            ),
+            ["The unit /ENTRY[my_entry]/program_name/@units = s has no documentation."],
+            id="field-with-illegal-unit",
+        ),
+        pytest.param(
+            alter_dict(
+                TEMPLATE,
                 "/ENTRY[my_entry]/optional_parent/required_child/@units",
                 "s",
             ),
-            [
-                "The unit /ENTRY[my_entry]/optional_parent/required_child/@units = s has no documentation."
-            ],
-            id="field-with-illegal-unit",
+            [],
+            id="numeric-field-without-unit-category-with-unit",
         ),
         pytest.param(
             alter_dict(
@@ -2444,6 +2451,7 @@ def test_validate_data_dict(data_dict, error_messages, caplog, request):
         ):
             with caplog.at_level(logging.INFO):
                 assert validate_dict_against("NXtest", data_dict)
+                assert len(caplog.records) >= len(error_messages)
                 for expected_message, rec in zip(error_messages, caplog.records):
                     assert expected_message == format_error_message(rec.message)
         else:
@@ -3504,13 +3512,20 @@ def test_missing_required_indices_of_named_axis(caplog):
         pytest.param(
             alter_dict(
                 TEMPLATE,
+                "/ENTRY[my_entry]/program_name/@units",
+                "s",
+            ),
+            ["The unit /my_entry/program_name/@units = s has no documentation."],
+            id="field-with-illegal-unit",
+        ),
+        pytest.param(
+            alter_dict(
+                TEMPLATE,
                 "/ENTRY[my_entry]/optional_parent/required_child/@units",
                 "s",
             ),
-            [
-                "The unit /my_entry/optional_parent/required_child/@units = s has no documentation."
-            ],
-            id="field-with-illegal-unit",
+            [],
+            id="numeric-field-without-unit-category-with-unit",
         ),
         pytest.param(
             alter_dict(
@@ -4018,10 +4033,6 @@ def test_validate_nexus_file(data_dict, error_messages, caplog, tmp_path, reques
             ["src/pynxtools/data/201805_WSe2_arpes.nxs"],
             [
                 "The value at /entry/collection_time should be one of the following Python types: (<class 'float'>, <class 'numpy.floating'>), as defined in the NXDL as NX_FLOAT.",
-                "The unit /entry/data/data/@units = counts has no documentation.",
-                "The unit /entry/data/angles/@units = 1/Å has no documentation.",
-                "The unit /entry/data/energies/@units = eV has no documentation.",
-                "The unit /entry/data/delays/@units = fs has no documentation.",
                 "Field /entry/instrument/analyser/amplifier_type has no documentation.",
                 "The unit '1/Å' at /entry/instrument/analyser/angles/@units does not match with the unit category NX_ANGLE of 'angles'.",
                 "Field /entry/instrument/analyser/contrast_aperture has no documentation.",
@@ -4576,3 +4587,36 @@ def test_validate_narrowed_type_in_appdef(
         for r in caplog.records
     )
     assert has_type_problem is expect_type_problem
+
+
+@pytest.mark.parametrize("unit", ["mm", ""])
+def test_unit_of_parameter_has_no_message(unit, tmp_path, caplog):
+    """A field of NXparameters can have a unit, although it has no unit category."""
+    file_path = tmp_path / "parameters.nxs"
+    with h5py.File(file_path, "w") as h5w:
+        entry = h5w.create_group("entry")
+        entry.attrs["NX_class"] = "NXentry"
+        entry["definition"] = "NXroot"
+        process = entry.create_group("process")
+        process.attrs["NX_class"] = "NXprocess"
+        parameters = process.create_group("parameters")
+        parameters.attrs["NX_class"] = "NXparameters"
+        parameters["width"] = 1.5
+        parameters["width"].attrs["units"] = unit
+
+    with caplog.at_level(logging.INFO):
+        validate(str(file_path))
+
+    assert "width/@units" not in caplog.text
+
+
+def test_unit_of_numeric_field_without_unit_category_has_no_message(caplog):
+    """The template validation accepts a unit for a numeric field without a unit category."""
+    data = alter_dict(
+        TEMPLATE, "/ENTRY[my_entry]/optional_parent/required_child/@units", "s"
+    )
+
+    with caplog.at_level(logging.INFO):
+        assert validate_dict_against("NXtest", data)
+
+    assert "required_child/@units" not in caplog.text

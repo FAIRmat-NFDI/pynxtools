@@ -57,6 +57,22 @@ NexusType = Literal[
     "NX_UINT",
 ]
 
+# Types of fields that can hold a number.
+_NUMERIC_NEXUS_TYPES: frozenset[str] = frozenset(
+    {
+        "NX_CCOMPLEX",
+        "NX_CHAR_OR_NUMBER",
+        "NX_COMPLEX",
+        "NX_FLOAT",
+        "NX_INT",
+        "NX_NUMBER",
+        "NX_PCOMPLEX",
+        "NX_POSINT",
+        "NX_QUATERNION",
+        "NX_UINT",
+    }
+)
+
 NexusUnitCategory = Literal[
     "NX_ANGLE",
     "NX_ANY",
@@ -1504,11 +1520,15 @@ class _NexusEntityBase(NexusNode):
                         self.inheritance.append(elem)
 
     def _set_type(self):
-        """Set dtype from the first ``type`` attribute found in the inheritance chain."""
-        for elem in self.inheritance:
-            if "type" in elem.attrib:
-                self.dtype = elem.attrib["type"]
-                return
+        """
+        Set dtype from the declaration of this concept.
+
+        A declaration without a ``type`` is ``NX_CHAR``, as in ``nxdl.xsd``. The
+        inheritance chain does not change the type. ``title`` in ``NXdata``
+        inherits from ``AXISNAME`` and is still ``NX_CHAR``.
+        """
+        if self.inheritance:
+            self.dtype = self.inheritance[0].attrib.get("type", "NX_CHAR")
 
     def _set_unit(self):
         """
@@ -1679,10 +1699,27 @@ class NexusField(_NexusEntityBase):
     stride: str | None = None
     data_offset: str | None = None
 
+    @property
+    def allows_any_unit(self) -> bool:
+        """
+        Whether the field can have any unit, or no unit.
+
+        This is the case for a numeric field without a unit category.
+        """
+        return self.unit is None and self.dtype in _NUMERIC_NEXUS_TYPES
+
     def _set_unit(self):
-        """Set unit from the first ``units`` attribute found in the inheritance chain."""
-        for elem in self.inheritance:
-            if "units" in elem.attrib:
+        """
+        Set the unit from the first ``units`` attribute in the inheritance chain.
+
+        A unit declared by the field itself always applies. A unit declared by an
+        inherited concept applies only to a numeric field. An ``NX_CHAR`` field has
+        no unit if it matches a concept that declares one.
+        """
+        for position, elem in enumerate(self.inheritance):
+            if "units" not in elem.attrib:
+                continue
+            if position == 0 or self.dtype in _NUMERIC_NEXUS_TYPES:
                 self.unit = elem.attrib["units"]
                 return
 

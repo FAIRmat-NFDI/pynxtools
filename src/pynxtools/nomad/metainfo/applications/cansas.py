@@ -1165,10 +1165,12 @@ class CansasData(Data):
         ),
     )
     ShadowFactor = Quantity(
-        type=HDF5Reference,
+        type=str,
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/applications/NXcanSAS.html#nxcansas-entry-data-shadowfactor-field"
         ],
+        dimensionality="dimensionless",
+        unit="dimensionless",
         description=(
             "A numerical factor applied to pixels affected by the beam stop "
             "penumbra. Used in data files from NIST/NCNR instruments. See: J.G. "
@@ -1176,29 +1178,14 @@ class CansasData(Data):
         ),
         a_nexus_field=NeXusField(
             name="ShadowFactor",
-            type="NX_CHAR_OR_NUMBER",
+            type="NX_CHAR",
             name_type="specified",
             optionality="optional",
             units="NX_DIMENSIONLESS",
         ),
-    )
-    ShadowFactor__min = Quantity(
-        type=np.float64,
-        unit="dimensionless",
-        description="Minimum of ShadowFactor, computed over the full array at parse time.",
-    )
-    ShadowFactor__max = Quantity(
-        type=np.float64,
-        unit="dimensionless",
-        description="Maximum of ShadowFactor, computed over the full array at parse time.",
-    )
-    ShadowFactor__size = Quantity(
-        type=np.int64,
-        description="Number of elements of ShadowFactor in the HDF5 file.",
-    )
-    ShadowFactor__ndim = Quantity(
-        type=np.int8,
-        description="Number of dimensions of ShadowFactor in the HDF5 file.",
+        a_eln=ELNAnnotation(
+            component=ELNComponentEnum.StringEditQuantity,
+        ),
     )
 
     def normalize(self, archive: EntryArchive, logger: BoundLogger) -> None:
