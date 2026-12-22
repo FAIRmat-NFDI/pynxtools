@@ -28,9 +28,18 @@ from typing import Any
 import lxml.etree as ET
 import numpy as np
 
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
+# TODO: pynxtools should own these helpers instead of importing them from the
+# definitions submodule. Until then, this module is the single place that imports
+# them; all other modules import them from here.
+from pynxtools.definitions.dev_tools.utils.nxdl_utils import (  # noqa: F401
+    NxdlAttributeNotFoundError,
     decode_or_not,
     find_definition_file,
+    get_app_defs_names,
+    get_node_at_nxdl_path,
+    get_nx_namefit,
+    get_nxdl_element_type,
+    is_name_type,
 )
 
 # ---------------------------------------------------------------------------

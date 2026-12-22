@@ -4,7 +4,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""This is a code that performs several tests on nexus tool"""
+"""Tests for the legacy XML-element helpers in ``pynxtools.definitions.dev_tools``.
+
+.. deprecated::
+    These helpers serve ``pynxtools.nexus.nexus`` and the old NOMAD parser.
+    Remove this module together with them.
+"""
 
 import os
 

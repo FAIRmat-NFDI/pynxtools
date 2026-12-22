@@ -39,7 +39,6 @@ from pynxtools.dataconverter.helpers import (
     path_in_data_dict,
     split_class_and_name_of,
 )
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import get_nx_namefit
 from pynxtools.nexus.handler import NexusFileHandler, NexusVisitor
 from pynxtools.nexus.nexus_tree import (
     NexusField,
@@ -50,6 +49,7 @@ from pynxtools.nexus.nexus_tree import (
 )
 from pynxtools.nexus.nxdata import inspect_nxdata
 from pynxtools.nexus.schema_resolver import NexusSchemaResolver, resolve_path
+from pynxtools.nexus.utils import get_nx_namefit
 from pynxtools.units import NXUnitSet, ureg
 
 logger = logging.getLogger(__file__)

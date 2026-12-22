@@ -24,15 +24,13 @@ import lxml.etree as ET
 from anytree.node.nodemixin import NodeMixin
 
 from pynxtools import NX_DOC_BASES, get_definitions_url
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
-    get_nx_namefit,
-    is_name_type,
-)
 from pynxtools.nexus.utils import (
     NEXUS_TO_PYTHON_DATA_TYPES,
     get_all_parents_for,
+    get_nx_namefit,
     get_nxdl_root_and_path,
     is_appdef,
+    is_name_type,
     is_variadic,
     remove_namespace_from_tag,
     strip_nx_prefix,

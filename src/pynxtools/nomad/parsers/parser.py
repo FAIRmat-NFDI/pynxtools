@@ -31,7 +31,7 @@ except ImportError as exc:
     ) from exc
 
 import pynxtools.nomad.schema_packages.schema as nexus_schema
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import decode_or_not
+from pynxtools.nexus.utils import decode_or_not
 from pynxtools.nomad import FIELD_STATISTICS, REPLACEMENT_FOR_NX, get_quantity_base_name
 from pynxtools.nomad import _rename_nx_for_nomad as rename_nx_for_nomad
 from pynxtools.units import ureg

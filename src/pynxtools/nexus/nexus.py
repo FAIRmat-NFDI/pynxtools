@@ -16,14 +16,10 @@
 """
 
 import logging
-import os
-import sys
-from functools import cache, lru_cache
-from typing import Any, Optional, Union
+from functools import cache
 
 import h5py
 import lxml.etree as ET
-import numpy as np
 
 # TODO: this module is marked for deprecation, remove when NomadVisitor uses NexusNode
 from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
@@ -31,7 +27,6 @@ from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
     check_attr_name_nxdl,
     get_best_child,
     get_hdf_info_parent,
-    get_node_concept_path,
     get_node_name,
     get_nx_class,
     get_nxdl_child,
@@ -40,7 +35,6 @@ from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
     try_find_default,
     try_find_units,
     walk_elist,
-    write_doc_string,
 )
 from pynxtools.nexus.utils import decode_if_string
 
@@ -100,59 +94,11 @@ def get_nx_class_path(hdf_info):
     return ""
 
 
-def _check_deprecation_enum_axis(
-    variables, doc, elem_list, attr, hdf_node, logger: logging.Logger | None = None
-):
-    """Check for several attributes. - deprecation - enums - nxdata_axis
+def _get_nxdl_attr_doc(elem_list, attr, hdf_node, nxdl_path, req_str, hdf_info, logger):
+    """Get the requiredness and NXDL path of an attribute of an HDF5 node.
 
     .. deprecated:: Will be removed with the rest of this module when NomadVisitor uses NexusNode.
     """
-    logger = logger or _logger
-
-    elem, path = variables
-    dep_str = elem.attrib.get("deprecated")  # check for deprecation
-    if dep_str:
-        if doc:
-            logger.debug("DEPRECATED - " + dep_str)
-    for base_elem in elem_list if not attr else [elem]:  # check for enums
-        s_doc = get_nxdl_child(base_elem, "enumeration", go_base=False)
-        if s_doc is not None:
-            if doc:
-                logger.debug("enumeration (" + get_node_concept_path(base_elem) + "):")
-            for item in s_doc:
-                if isinstance(item, ET._Comment):
-                    continue
-                if item.tag.rsplit("}", 1)[-1] == "item":
-                    if doc:
-                        logger.debug("-> " + item.attrib["value"])
-    for base_elem in elem_list if not attr else [elem]:  # check for doc
-        s_doc = get_nxdl_child(base_elem, "doc", go_base=False)
-        if doc:
-            logger.debug("documentation (" + get_node_concept_path(base_elem) + "):")
-            logger.debug(s_doc.text if s_doc is not None else "")
-    return elem, path, doc, elem_list, attr, hdf_node
-
-
-def _get_nxdl_attr_doc(  # pylint: disable=too-many-arguments,too-many-locals
-    elem,
-    elem_list,
-    attr,
-    hdf_node,
-    doc,
-    nxdl_path,
-    req_str,
-    path,
-    hdf_info,
-    logger: logging.Logger | None = None,
-):
-    """Get NXDL documentation for an attribute.
-
-    .. deprecated:: Will be removed with the rest of this module when NomadVisitor uses NexusNode.
-    """
-    logger = logger or _logger
-
-    new_elem = []
-    old_elem = elem
     attr_inheritance_chain: list = []
     for elem_index, act_elem1 in enumerate(elem_list):
         act_elem = act_elem1
@@ -163,21 +109,18 @@ def _get_nxdl_attr_doc(  # pylint: disable=too-many-arguments,too-many-locals
             and not isinstance(hdf_node, h5py.Dataset)
             and elem_index == 0
         ):
-            elem = None
-            _, doc, attr = write_doc_string(_logger, doc, attr)
-            new_elem = elem
             break
         # units category is a compulsory attribute for any fields
         if attr == "units" and isinstance(hdf_node, h5py.Dataset):
             req_str = "<<REQUIRED>>"
-            _, act_elem, attr_inheritance_chain, doc, attr = try_find_units(
-                logger, act_elem, attr_inheritance_chain, doc, attr
+            _, act_elem, attr_inheritance_chain, _, attr = try_find_units(
+                logger, act_elem, attr_inheritance_chain, False, attr
             )
         # units for attributes can be given as ATTRIBUTENAME_units
         elif attr.endswith("_units"):
-            _, act_elem, attr_inheritance_chain, doc, attr, req_str = (
+            _, act_elem, attr_inheritance_chain, _, attr, req_str = (
                 check_attr_name_nxdl(
-                    (_logger, act_elem, attr_inheritance_chain, doc, attr, req_str)
+                    (_logger, act_elem, attr_inheritance_chain, False, attr, req_str)
                 )
             )
         # default is allowed for groups
@@ -187,37 +130,19 @@ def _get_nxdl_attr_doc(  # pylint: disable=too-many-arguments,too-many-locals
             act_elem = get_nxdl_child(
                 act_elem, attr, nexus_type="attribute", go_base=False
             )
-            _, act_elem, attr_inheritance_chain, doc, attr = try_find_default(
-                logger, act_elem1, act_elem, attr_inheritance_chain, doc, attr
+            _, act_elem, attr_inheritance_chain, _, attr = try_find_default(
+                logger, act_elem1, act_elem, attr_inheritance_chain, False, attr
             )
         else:  # other attributes
             act_elem = get_nxdl_child(
                 act_elem, attr, nexus_type="attribute", go_base=False
             )
             if act_elem is not None:
-                _, act_elem, attr_inheritance_chain, doc, attr = other_attrs(
-                    logger, act_elem1, act_elem, attr_inheritance_chain, doc, attr
+                _, act_elem, attr_inheritance_chain, _, attr = other_attrs(
+                    logger, act_elem1, act_elem, attr_inheritance_chain, False, attr
                 )
-        if act_elem is not None:
-            new_elem.append(act_elem)
-            if req_str is None:
-                req_str = get_required_string(act_elem)  # check for being required
-                if doc:
-                    logger.debug(req_str)
-            variables = [act_elem, path]
-            (
-                elem,
-                path,
-                doc,
-                elem_list,
-                attr,
-                hdf_node,
-            ) = _check_deprecation_enum_axis(variables, doc, elem_list, attr, hdf_node)
-    elem = old_elem
-    if req_str is None and doc:
-        if attr != "NX_class":
-            logger.debug("@" + attr + " - IS NOT IN SCHEMA")
-        logger.debug("")
+        if act_elem is not None and req_str is None:
+            req_str = get_required_string(act_elem)  # check for being required
 
     # Add the lowest child element to the nxdl_path
     if attr_inheritance_chain:
@@ -225,8 +150,11 @@ def _get_nxdl_attr_doc(  # pylint: disable=too-many-arguments,too-many-locals
     return (req_str, get_nxdl_entry(hdf_info), nxdl_path)
 
 
-def get_nxdl_doc(hdf_info, doc, attr=False, logger: logging.Logger | None = None):
-    """Get NXDL documentation for an HDF5 node (or its attribute).
+def get_nxdl_doc(hdf_info, doc=False, attr=False, logger: logging.Logger | None = None):
+    """Get the requiredness, application definition and NXDL path of an HDF5 node.
+
+    With ``attr``, the lookup applies to the attribute of that name.
+    The ``doc`` argument is ignored.
 
     .. deprecated::
         Uses the legacy XML-element traversal approach.  This function exists
@@ -237,7 +165,6 @@ def get_nxdl_doc(hdf_info, doc, attr=False, logger: logging.Logger | None = None
     logger = logger or _logger
 
     hdf_node = hdf_info["hdf_node"]
-    # new way: retrieve multiple inherited base classes
     (class_path, nxdl_path, elem_list) = _get_inherited_hdf_nodes(
         nx_name=get_nxdl_entry(hdf_info),
         hdf_node=hdf_node,
@@ -247,40 +174,13 @@ def get_nxdl_doc(hdf_info, doc, attr=False, logger: logging.Logger | None = None
     # Copy the nxdl_path, otherwise the cached object is altered
     nxdl_path = nxdl_path.copy()
     elem = elem_list[0] if class_path and elem_list else None
-    if doc:
-        logger.debug("classpath: " + str(class_path))
-        logger.debug(
-            "NOT IN SCHEMA"
-            if elem is None
-            else "classes:\n" + "\n".join(get_node_concept_path(e) for e in elem_list)
-        )
-    # old solution with a single elem instead of using elem_list
-    path = get_nx_class_path(hdf_info)
-    req_str = None
     if elem is None:
-        if doc:
-            logger.debug("")
         return ("None", None, None)
     if attr:
         return _get_nxdl_attr_doc(
-            elem,
-            elem_list,
-            attr,
-            hdf_node,
-            doc,
-            nxdl_path,
-            req_str,
-            path,
-            hdf_info,
+            elem_list, attr, hdf_node, nxdl_path, None, hdf_info, logger
         )
-    req_str = get_required_string(elem)  # check for being required
-    if doc:
-        logger.debug(req_str)
-    variables = [elem, path]
-    elem, path, doc, elem_list, attr, hdf_node = _check_deprecation_enum_axis(
-        variables, doc, elem_list, attr, hdf_node, logger
-    )
-    return (req_str, get_nxdl_entry(hdf_info), nxdl_path)
+    return (get_required_string(elem), get_nxdl_entry(hdf_info), nxdl_path)
 
 
 def _helper_get_inherited_nodes(hdf_info2, elem_list, path_index, attr):
@@ -376,23 +276,3 @@ def _get_inherited_hdf_nodes(
             class_path.append(get_nx_class(elem_list[0]))
             nxdl_elem_path.append(elem_list[0])
     return (class_path, nxdl_elem_path, elem_list)
-
-
-def get_all_is_a_rel_from_hdf_node(hdf_node, hdf_path):
-    """Return list of NXDL concept paths for a NXDL element which corresponds to
-    hdf node.
-
-    .. deprecated::
-        This function uses the legacy XML-element traversal approach.
-        The ``-c`` / concept-query code path in :class:`~.annotation.Annotator`
-        is the only first-party caller and should be migrated to use
-        :class:`~.nexus_tree.NexusNode` directly.
-    """
-    hdf_info = {"hdf_path": hdf_path, "hdf_node": hdf_node}
-    (_, _, elem_list) = _get_inherited_hdf_nodes(
-        nx_name=get_nxdl_entry(hdf_info),
-        hdf_node=hdf_node,
-        hdf_path=hdf_info["hdf_path"] if "hdf_path" in hdf_info else None,
-        hdf_root=hdf_info["hdf_root"] if "hdf_root" in hdf_info else None,
-    )
-    return elem_list
