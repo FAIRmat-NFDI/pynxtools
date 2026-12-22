@@ -13,6 +13,7 @@ All pynxtools command-line tools are available under this single entry point::
     pynx convert generate-template    # generate and display a conversion template dictionary
     pynx convert get-readers          # lists all installed readers
     pynx convert reader-info          # show reader capabilities
+    pynx convert validate-config CONFIG_FILE --nxdl NXDL  # check a config file of the MultiFormatReader
     pynx validate NEXUS_FILE          # validate a NeXus file against its application definition
     pynx generate-eln                 # generate a reader or NOMAD ELN
     pynx inspect-appdef NXDL          # list fields of an application definition with specific presence constraint

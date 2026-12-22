@@ -11,7 +11,8 @@ Exposes top-level symbols consumed by the ``pynx`` group:
 ``convert``
     Click group for all conversion-related sub-commands (``pynx convert``).
     Invoking it without a sub-command runs the conversion directly.
-    Sub-commands: ``generate-template``, ``get-readers``, ``reader-info``.
+    Sub-commands: ``generate-template``, ``get-readers``, ``reader-info``,
+    ``validate-config``.
 
 ``validate``
     Standalone command to validate a NeXus HDF5 file (``pynx validate``).
@@ -40,6 +41,7 @@ from pynxtools.dataconverter.convert import (
     parse_params_file,
 )
 from pynxtools.dataconverter.convert import convert as _convert
+from pynxtools.dataconverter.readers.multi.config_check import check_config
 from pynxtools.dataconverter.validate_file import validate as _validate
 from pynxtools.nexus.nexus_tree import generate_tree_from
 
@@ -435,3 +437,46 @@ def validate(file: str, ignore_undocumented: bool = False):
             err=True,
         )
     _validate(file, ignore_undocumented)
+
+
+@convert.command("validate-config")
+@click.argument("config_file", type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--nxdl",
+    required=True,
+    help="The NeXus application definition to check against, e.g. NXraman.",
+)
+@click.option(
+    "--reader",
+    type=click.Choice(get_names_of_all_readers(), case_sensitive=False),
+    default=None,
+    help="The reader that uses the config file, e.g. xps. "
+    "Its own prefixes are then allowed too.",
+)
+@click.option(
+    "--ignore-undocumented",
+    is_flag=True,
+    default=False,
+    help="Do not report keys that are not in the application definition.",
+)
+def validate_config(
+    config_file: str,
+    nxdl: str,
+    reader: str | None = None,
+    ignore_undocumented: bool = False,
+):
+    """Check a config file of the MultiFormatReader against a NeXus definition.
+
+    Only the config file is checked, no data file is needed. Each problem is
+    printed. If there is a problem, the command ends with exit code 1.
+    """
+    try:
+        problems = check_config(config_file, nxdl, ignore_undocumented, reader)
+    except FileNotFoundError as exc:
+        raise click.BadParameter(str(exc), param_hint="--nxdl") from exc
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--reader") from exc
+    if problems:
+        click.echo(f"Found {len(problems)} problem(s) in {config_file}.", err=True)
+        sys.exit(1)
+    click.echo(f"No problems found in {config_file}.")

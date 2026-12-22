@@ -102,6 +102,45 @@ This test can also be configured:
 
     If you do want to disable the comparison for the value of `entry/start_time`, you can pass a dictionary to `ignore_sections`. In this example, the dictionary `{"FIELD (//entry/start_time)": ["value:"]}` would disable the comparison of the `value` line. Any other line in this section can be disabled by adding more strings to the list (e.g. `DEBUG - value:`), whereas additional sections can be ignored by adding to the `ignore_sections` dictionary.
 
+## How to check the config files of a reader plugin
+
+You can write a test that checks all config files of your plugin. No data files are needed for this. `assert_valid_config` fails the test and lists each problem, e.g. a key that does not fit the application definition or an unknown prefix such as `@attr:`:
+
+```python
+from pathlib import Path
+
+import pytest
+
+from pynxtools.testing.config_check import assert_valid_config
+
+CONFIGS = Path(__file__).parent.parent / "src" / "pynxtools_foo" / "config"
+
+
+@pytest.mark.parametrize("config", sorted(CONFIGS.glob("*.json")))
+def test_config_file(config):
+    assert_valid_config(config, "NXfoo")
+```
+
+Keys that are not in the application definition are allowed in NeXus, but they are reported too. Pass `ignore_undocumented=True` to leave them out.
+
+By default, the check knows the prefixes of the `MultiFormatReader`, such as `@attrs` and `@data`. A reader can also declare its own prefixes by adding them to `self.callbacks.special_key_map`:
+
+```python
+class FooReader(MultiFormatReader):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # "@foo:path" in a config file now calls self.get_foo(key, path).
+        self.callbacks.special_key_map["@foo"] = self.get_foo
+```
+
+The check does not know which reader uses a config file, so it would report `@foo` as an unknown prefix. Pass the name of your reader, and the check also allows the prefixes of this reader:
+
+```python
+assert_valid_config(config, "NXfoo", reader="foo")
+```
+
+With a reader, the check also makes sure that the reader supports the application definition, here `NXfoo`.
+
 ## How to write an integration test for a NOMAD example in a reader plugin
 
 It is also possible to ship NOMAD Example Uploads directly with the reader plugin. As an example, `pynxtools-mpes` comes with its own [NOMAD example](https://github.com/FAIRmat-NFDI/pynxtools-mpes/tree/bring-in-examples/src/pynxtools_mpes/nomad) using the [`ExampleUploadEntryPoint`](https://nomad-lab.eu/prod/v1/staging/docs/howto/plugins/example_uploads.html) of NOMAD.

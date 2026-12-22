@@ -145,6 +145,10 @@ class Collector:
         self.logging = True
         # Without verbose, one INFO message is not logged, see collect_and_log.
         self.verbose = True
+        # If set, only these problems are collected and logged; all others
+        # are skipped. None means all problems. The config check uses this to
+        # report only the problems with the keys.
+        self.problems_to_report: set[ValidationProblem] | None = None
 
     def _log(self, path: str, log_type: ValidationProblem, value: Any | None, *args):
         if value is None:
@@ -338,6 +342,12 @@ class Collector:
         **kwargs,
     ):
         """Inserts a path into the data dictionary and logs the action."""
+        if (
+            self.problems_to_report is not None
+            and log_type not in self.problems_to_report
+        ):
+            return
+
         if log_type == ValidationProblem.MissingUnit and value in (
             "NX_UNITLESS",
             "NX_DIMENSIONLESS",
@@ -898,7 +908,11 @@ def is_positive_int(value: Any) -> bool:
 
     if not isinstance(value, np.ndarray):
         value = np.array(value)
-    return bool(np.all(value > 0))
+    try:
+        return bool(np.all(value > 0))
+    except TypeError:
+        # Text cannot be compared with a number, e.g. "x" > 0.
+        return False
 
 
 def is_positive_int_hdf(hdf_node: h5py.Dataset) -> bool:

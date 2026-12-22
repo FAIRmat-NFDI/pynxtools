@@ -33,6 +33,12 @@ class ValidationFailed(Exception):
     pass
 
 
+def supports_nxdl(reader_class, nxdl_name: str) -> bool:
+    """Check if a reader can write the NeXus definition, e.g. "NXraman"."""
+    supported = reader_class.supported_nxdls
+    return nxdl_name in supported or "*" in supported
+
+
 @cache
 def get_reader(reader_name) -> BaseReader:
     """
@@ -144,9 +150,7 @@ def transfer_data_into_template(
     )
 
     data_reader = get_reader(reader)
-    if not (
-        nxdl_name in data_reader.supported_nxdls or "*" in data_reader.supported_nxdls
-    ):
+    if not supports_nxdl(data_reader, nxdl_name):
         raise NotImplementedError(
             "The chosen NXDL isn't supported by the selected reader."
         )
