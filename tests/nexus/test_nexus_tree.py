@@ -9,7 +9,6 @@ from typing import Any, get_args
 from anytree import Resolver
 
 from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
-    get_app_defs_names,
     get_nx_attribute_type,
     get_nx_units,
 )
@@ -19,6 +18,7 @@ from pynxtools.nexus.nexus_tree import (
     NexusUnitCategory,
     generate_tree_from,
 )
+from pynxtools.nexus.utils import get_app_defs_names
 
 
 def test_parsing_of_all_appdefs():

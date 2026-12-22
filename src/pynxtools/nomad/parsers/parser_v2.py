@@ -48,11 +48,10 @@ except ImportError as exc:
     ) from exc
 
 from pynxtools.dataconverter.helpers import is_valid_data_type_hdf
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import get_nx_namefit
 from pynxtools.nexus.handler import NexusFileHandler, NexusVisitor
 from pynxtools.nexus.nexus_tree import NexusNode
 from pynxtools.nexus.schema_resolver import NexusSchemaResolver
-from pynxtools.nexus.utils import NEXUS_TO_PYTHON_DATA_TYPES
+from pynxtools.nexus.utils import NEXUS_TO_PYTHON_DATA_TYPES, get_nx_namefit
 from pynxtools.nomad.metainfo.base_classes.entry import Entry
 from pynxtools.nomad.metainfo.base_classes.root import Root
 from pynxtools.nomad.parsers._field_io import (

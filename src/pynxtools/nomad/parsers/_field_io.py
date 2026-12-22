@@ -15,7 +15,7 @@ from __future__ import annotations
 import h5py
 import numpy as np
 
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import decode_or_not
+from pynxtools.nexus.utils import decode_or_not
 
 
 def get_field_str(hdf_node: h5py.Dataset) -> str | None:

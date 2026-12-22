@@ -29,7 +29,7 @@ from pynxtools.dataconverter.chunk import (
     compression_settings,
 )
 from pynxtools.dataconverter.exceptions import InvalidDictProvided
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
+from pynxtools.nexus.utils import (
     NxdlAttributeNotFoundError,
     get_node_at_nxdl_path,
     get_nxdl_element_type,
