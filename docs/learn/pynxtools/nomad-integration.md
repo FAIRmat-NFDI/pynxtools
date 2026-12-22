@@ -85,17 +85,29 @@ You can find more details about this technicality here [Learn → pynxtools → 
 
 The key quantities indexed by the NeXus normalizer depend on the application definition: common entries include technique name (`definition`), sample identifiers, start time, and instrument names.
 
-### Which parser reads a file
+### Selecting the parser
 
-Two parsers match `.nxs` files: `nexus_parser` and `nexus_parser_v2`. NOMAD tries the parser with the lowest `matching_order` first and uses the first one that matches. `nexus_parser` has the order 0 and `nexus_parser_v2` has the order 1, so `nexus_parser` reads a file unless you exclude it in the `plugins.entry_points` section of `nomad.yaml`. Reprocessing an upload matches its files again and uses the same order.
+The entry point `nexus_parser` reads `.nxs` files with one of two parsers. The option `legacy_parser` selects the parser. The value `true` selects the legacy parser with the legacy schema. The value `false` selects the annotation-based parser with the generated schema. The default is `true`.
+
+Set the option in `nomad.yaml`:
+
+```yaml
+plugins:
+  entry_points:
+    options:
+      "pynxtools.nomad.parsers:nexus_parser":
+        legacy_parser: false
+```
+
+The option selects the parser only. The schema packages are separate entry points. Enable the schema packages that match the selected parser. Reprocessing an upload matches its files again and uses the selected parser. Entries that you do not reprocess keep the legacy schema.
 
 ### Files with several NXentry groups
 
-When a NeXus file is uploaded, the v2 parser (`nexus_parser_v2`) creates one NOMAD entry for the file and one for each `NXentry` in it. A file with three measurements gives you four entries. The entry for the file shows general information, such as the file name and creation time (taken from the `NXroot` class), and links to the measurements. Each measurement has its own entry with its own entry type and data.
+When a NeXus file is uploaded, the annotation-based parser (`legacy_parser: false`) creates one NOMAD entry for the file and one for each `NXentry` in it. A file with three measurements gives you four entries. The entry for the file shows general information, such as the file name and creation time (taken from the `NXroot` class), and links to the measurements. Each measurement has its own entry with its own entry type and data.
 
 ### Soft links inside an NXcollection
 
-The v2 parser (`nexus_parser_v2`) ignores soft links inside an `NXcollection`. Some files use such a collection to list all measurements of a series, with a link to each one. If the parser followed these links, it would copy the data of every measurement into the entry that contains the list. You can still open the linked data in the H5Web viewer. Data stored directly in an `NXcollection` is read, and so are soft links anywhere else in the file.
+The annotation-based parser (`legacy_parser: false`) ignores soft links inside an `NXcollection`. Some files use such a collection to list all measurements of a series, with a link to each one. If the parser followed these links, it would copy the data of every measurement into the entry that contains the list. You can still open the linked data in the H5Web viewer. Data stored directly in an `NXcollection` is read, and so are soft links anywhere else in the file.
 
 ---
 

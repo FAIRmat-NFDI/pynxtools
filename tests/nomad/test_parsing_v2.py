@@ -38,7 +38,7 @@ except ImportError:
 from pynxtools.nomad.metainfo.base_classes.entry import Entry
 from pynxtools.nomad.metainfo.base_classes.object import Object
 from pynxtools.nomad.metainfo.base_classes.root import Root
-from pynxtools.nomad.parsers import nexus_parser_v2
+from pynxtools.nomad.parsers import nexus_parser
 
 DATA_DIR = Path(__file__).parents[2] / "src" / "pynxtools" / "data"
 TEST_DATA_DIR = Path(__file__).parents[1] / "data" / "nomad"
@@ -553,7 +553,7 @@ def test_nexus_v2_is_mainfile_returns_entry_names(file_fixture, expected, reques
     """NOMAD is asked to create an entry for every NXentry."""
     path = request.getfixturevalue(file_fixture)
     buffer = Path(path).read_bytes()[:1024]
-    parser = nexus_parser_v2.load()
+    parser = nexus_parser.model_copy(update={"legacy_parser": False}).load()
     assert parser.is_mainfile(str(path), "application/x-hdf5", buffer, "") == expected
 
 
