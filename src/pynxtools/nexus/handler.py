@@ -51,12 +51,6 @@ Supported visitor use-cases:
 * **Annotation** - `nexus.annotation.Annotator`
 * **Validation** - `dataconverter.validation.ValidationVisitor`
 * **NOMAD parsing** - `nomad.parser.NomadVisitor`
-
-Migration note
---------------
-The legacy `HandleNexus` class in `nexus.nexus` is a thin wrapper around
-`NexusFileHandler` + `Annotator`.  It is kept for backward
-compatibility and will be deprecated in a future release.
 """
 
 from __future__ import annotations

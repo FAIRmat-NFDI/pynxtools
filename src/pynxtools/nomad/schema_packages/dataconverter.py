@@ -25,6 +25,7 @@ from pynxtools.dataconverter import convert as pynxtools_converter
 from pynxtools.dataconverter import writer as pynxtools_writer
 from pynxtools.dataconverter.template import Template
 from pynxtools.definitions.dev_tools.utils.nxdl_utils import get_app_defs_names  # pylint: disable=import-error
+from pynxtools.nexus.utils import get_nxdl_root_and_path
 
 m_package = Package(name="nexus_data_converter")
 
@@ -100,7 +101,7 @@ def populate_nexus_subsection(
         Exception: could not trigger processing from NexusParser
         Exception: could not trigger processing from NexusParser
     """
-    _, nxdl_f_path = pynxtools_converter.helpers.get_nxdl_root_and_path(app_def)
+    _, nxdl_f_path = get_nxdl_root_and_path(app_def)
 
     # Writing nxs file, parse and populate NeXus subsection:
     if output_file_path:

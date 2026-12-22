@@ -69,7 +69,7 @@ except ImportError as exc:
     ) from exc
 
 from pynxtools import NX_DOC_BASES, get_definitions_url, get_nexus_version
-from pynxtools.definitions.dev_tools.utils.nxdl_utils import get_nexus_definitions_path
+from pynxtools.nexus.utils import get_nexus_definitions_path
 from pynxtools.nomad import (
     FIELD_STATISTICS,
     NX_TYPES,

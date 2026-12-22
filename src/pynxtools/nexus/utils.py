@@ -31,8 +31,24 @@ import numpy as np
 from pynxtools.definitions.dev_tools.utils.nxdl_utils import (
     decode_or_not,
     find_definition_file,
-    get_nexus_definitions_path,
 )
+
+# ---------------------------------------------------------------------------
+# NeXus definitions location
+# ---------------------------------------------------------------------------
+
+
+def get_nexus_definitions_path() -> Path:
+    """Return the root directory of the NeXus definitions.
+
+    The ``NEXUS_DEF_PATH`` environment variable takes precedence. Otherwise
+    the function returns the bundled ``pynxtools/definitions`` directory.
+    """
+    try:
+        return Path(os.environ["NEXUS_DEF_PATH"])
+    except KeyError:
+        return Path(__file__).resolve().parents[1] / "definitions"
+
 
 # ---------------------------------------------------------------------------
 # NeXus name utilities

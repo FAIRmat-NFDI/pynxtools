@@ -15,7 +15,6 @@ import pytest
 from click.testing import CliRunner
 
 from pynxtools.dataconverter.cli import validate as validate_cmd
-from pynxtools.dataconverter.helpers import get_nxdl_root_and_path
 from pynxtools.dataconverter.template import Template
 from pynxtools.dataconverter.validate_file import validate
 from pynxtools.dataconverter.validation import (
@@ -23,6 +22,7 @@ from pynxtools.dataconverter.validation import (
     validate_hdf_group_against,
 )
 from pynxtools.dataconverter.writer import Writer
+from pynxtools.nexus.utils import get_nxdl_root_and_path
 
 from .test_helpers import alter_dict  # pylint: disable=unused-import
 

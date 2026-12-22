@@ -28,6 +28,7 @@ from pynxtools.dataconverter.readers.multi.reader import (
 from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
 from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
 from pynxtools.dataconverter.template import Template
+from pynxtools.nexus.utils import get_nxdl_root_and_path
 
 
 class ScanParser(FileParser):
@@ -81,7 +82,7 @@ def nxxas_template():
 
     NXxas defines two links. The template has their paths, without a value.
     """
-    nxdl_root, _ = helpers.get_nxdl_root_and_path("NXxas")
+    nxdl_root, _ = get_nxdl_root_and_path("NXxas")
     template = Template()
     helpers.generate_template_from_nxdl(nxdl_root, template)
     return template

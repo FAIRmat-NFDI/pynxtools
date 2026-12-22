@@ -22,6 +22,7 @@ from pynxtools.dataconverter.template import Template
 from pynxtools.dataconverter.validation import validate_dict_against
 from pynxtools.dataconverter.writer import Writer
 from pynxtools.nexus.nexus_tree import generate_tree_from
+from pynxtools.nexus.utils import get_nxdl_root_and_path
 
 logger = logging.getLogger("pynxtools")
 
@@ -135,7 +136,7 @@ def transfer_data_into_template(
 
     """
     if nxdl_root is None:
-        nxdl_root, _ = helpers.get_nxdl_root_and_path(nxdl=nxdl_name)
+        nxdl_root, _ = get_nxdl_root_and_path(nxdl=nxdl_name)
 
     template = Template()
     helpers.generate_template_from_nxdl(nxdl_root, template)
@@ -227,7 +228,7 @@ def convert(
     -------
     None.
     """
-    nxdl_root, nxdl_f_path = helpers.get_nxdl_root_and_path(nxdl)
+    nxdl_root, nxdl_f_path = get_nxdl_root_and_path(nxdl)
 
     data = transfer_data_into_template(
         input_file=input_file,
