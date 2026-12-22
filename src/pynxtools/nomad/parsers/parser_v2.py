@@ -312,14 +312,15 @@ def _scan_entries(h5file: h5py.File) -> dict[str, str | None]:
     """Return ``{entry_name: definition}`` for the top-level NXentry groups.
 
     Only the direct children of the file root are read.  The cost is thus
-    independent of the size of the entries.  Soft and external links are skipped,
-    and a group that is hard-linked under several names is reported once,
-    under the first name in iteration order.  The definition is ``None`` when
-    the entry has no readable, non-empty ``definition`` field.
+    independent of the size of the entries.  The names are visited in sorted
+    order, also in files written with ``track_order``.  Soft and external links
+    are skipped, and a group that is hard-linked under several names is
+    reported once, under the first name in sorted order.  The definition is
+    ``None`` when the entry has no readable, non-empty ``definition`` field.
     """
     entry_definitions: dict[str, str | None] = {}
     seen: set[h5py.h5g.GroupID] = set()
-    for name in h5file:
+    for name in sorted(h5file):
         if not isinstance(h5file.get(name, getlink=True), h5py.HardLink):
             continue
         node = h5file[name]

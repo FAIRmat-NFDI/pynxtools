@@ -407,6 +407,30 @@ def test_nexus_v2_prescan_detects_definition():
         assert _scan_entries(h5file) == {"entry": "NXarpes"}
 
 
+def test_nexus_v2_scan_entries_sorted_with_track_order(tmp_path):
+    """Entries are listed in sorted order, also when the file tracks creation order.
+
+    A group that is hard-linked under several names keeps the first name in
+    sorted order.
+    """
+    from pynxtools.nomad.parsers.parser_v2 import _scan_entries
+
+    path = tmp_path / "track_order.nxs"
+    with h5py.File(path, "w", track_order=True) as h5file:
+        for name in ("entry_b", "entry_a"):
+            group = h5file.create_group(name)
+            group.attrs["NX_class"] = "NXentry"
+        h5file["entry_b"]["definition"] = "NXarpes"
+        h5file["entry_0"] = h5file["entry_b"]
+
+    with h5py.File(path, "r") as h5file:
+        assert list(h5file) == ["entry_b", "entry_a", "entry_0"]
+        entries = _scan_entries(h5file)
+
+    assert list(entries) == ["entry_0", "entry_a"]
+    assert entries == {"entry_0": "NXarpes", "entry_a": None}
+
+
 # ---------------------------------------------------------------------------
 # Entry for the file (Root)
 # ---------------------------------------------------------------------------

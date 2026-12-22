@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import logging
 import os
+import warnings
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Union
@@ -175,6 +176,9 @@ class NexusVisitor(ABC):
         on_group/on_field/on_attribute dispatch.
 
         The default implementation does nothing.
+
+        .. deprecated::
+            Only the deprecated :meth:`NexusFileHandler.prescan` calls this hook.
         """
 
 
@@ -267,7 +271,17 @@ class NexusFileHandler:
         names from NXentry ``definition`` fields) before populating the archive.
 
         Does nothing for visitors that do not override ``on_prescan_group``.
+
+        .. deprecated::
+            pynxtools does not use this method.  Read the needed metadata in
+            the visitor directly, e.g. from the top-level groups of the file.
         """
+        warnings.warn(
+            "NexusFileHandler.prescan is deprecated and will be removed in a "
+            "future release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         file_path = (
             self._nxs_file[0] if isinstance(self._nxs_file, list) else self._nxs_file
         )
