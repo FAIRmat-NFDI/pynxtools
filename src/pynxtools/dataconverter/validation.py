@@ -1297,12 +1297,6 @@ def validate_dict_against(
 
                 # External link resolution (file_path:link_path)
                 if ":" in link_value:
-
-                    def get_node(_, obj):
-                        if obj.name[1:] == link_path:
-                            return obj
-                        return None
-
                     if not os.path.isfile(file_path):
                         collector.collect_and_log(
                             key_path,
@@ -1312,11 +1306,9 @@ def validate_dict_against(
                     else:
                         link_key = link_path  # activate flag
                         with h5py.File(file_path, "r") as hdf_file:
-                            ext_node = hdf_file.visititems(get_node)
+                            ext_node = hdf_file.get(link_path)
 
-                            if ext_node is not None and isinstance(
-                                ext_node, h5py.Dataset
-                            ):
+                            if isinstance(ext_node, h5py.Dataset):
                                 dataset = decode_if_bytes(ext_node[()])
 
                                 # Resolve external field links to the dataset value so field
