@@ -120,10 +120,14 @@ def test_best_child_for_is_cached_per_node(monkeypatch):
         ("not_in_schema", "field", None, None),
     ]
 
+
 @pytest.mark.parametrize(
     "nxdl, path, expected",
     [
-        pytest.param("NXparameters", ("PARAMETER",), True, id="char-or-number"),
+        pytest.param("NXdata", ("AXISNAME",), True, id="char-or-number"),
+        pytest.param(
+            "NXparameters", ("PARAMETER",), False, id="char-or-number-with-category"
+        ),
         pytest.param(
             "NXtest", ("ENTRY", "optional_parent", "required_child"), True, id="int"
         ),
@@ -170,3 +174,46 @@ def test_inheritance_needs_a_compatible_type():
 
     assert "AXISNAME" in names
     assert "DATA" not in names
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param(
+            "NXparameters", ("PARAMETER",), "NX_CHAR_OR_NUMBER", id="declared-with-type"
+        ),
+    ],
+)
+def test_inherited_concept_does_not_set_dtype(nxdl, path, expected):
+    """The type comes from the declaration of the concept, not from its inheritance."""
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.dtype == expected
+
+
+@pytest.mark.parametrize(
+    "nxdl, path, expected",
+    [
+        pytest.param("NXparameters", ("PARAMETER",), "NX_ANY", id="own-unit"),
+        pytest.param(
+            "NXapm",
+            (
+                "ENTRY",
+                "measurement",
+                "eventID",
+                "instrument",
+                "control",
+                "evaporation_control",
+            ),
+            None,
+            id="char-does-not-inherit-unit",
+        ),
+    ],
+)
+def test_unit_inheritance_needs_numeric_type(nxdl, path, expected):
+    """A unit from an inherited concept applies only to a numeric field."""
+    node = generate_tree_from(nxdl)
+    for name in path:
+        node = node.search_add_child_for(name)
+    assert node.unit == expected

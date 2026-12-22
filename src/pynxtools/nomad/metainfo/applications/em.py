@@ -5169,14 +5169,11 @@ class EmMeasurementEventID(EmEventData):
         links=[
             "https://fairmat-nfdi.github.io/nexus_definitions/classes/applications/NXem.html#nxem-entry-measurement-eventid-identifier-sample-field"
         ],
-        dimensionality="dimensionless",
-        unit="dimensionless",
         a_nexus_field=NeXusField(
             name="identifier_sample",
             type="NX_CHAR",
             name_type="specified",
             optionality="recommended",
-            units="NX_UNITLESS",
         ),
         a_eln=ELNAnnotation(
             component=ELNComponentEnum.StringEditQuantity,

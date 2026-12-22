@@ -1521,23 +1521,14 @@ class _NexusEntityBase(NexusNode):
 
     def _set_type(self):
         """
-        Set dtype to the type of this concept.
+        Set dtype from the declaration of this concept.
 
-        A concept without a ``type`` is ``NX_CHAR``, as in ``nxdl.xsd``. Only
-        declarations of the same name can set another type.
-
-        A concept inherits from another concept only if their types are compatible.
-        ``title`` inherits from ``AXISNAME``, because ``NX_CHAR`` narrows
-        ``NX_CHAR_OR_NUMBER``. It does not inherit from ``DATA`` (``NX_NUMBER``).
+        A declaration without a ``type`` is ``NX_CHAR``, as in ``nxdl.xsd``. The
+        inheritance chain does not change the type. ``title`` in ``NXdata``
+        inherits from ``AXISNAME`` and is still ``NX_CHAR``.
         """
-        if not self.inheritance:
-            return
-        name = self.inheritance[0].attrib.get("name")
-        self.dtype = "NX_CHAR"
-        for elem in self.inheritance:
-            if elem.attrib.get("name") == name and "type" in elem.attrib:
-                self.dtype = elem.attrib["type"]
-                return
+        if self.inheritance:
+            self.dtype = self.inheritance[0].attrib.get("type", "NX_CHAR")
 
     def _set_unit(self):
         """
@@ -1718,9 +1709,17 @@ class NexusField(_NexusEntityBase):
         return self.unit is None and self.dtype in _NUMERIC_NEXUS_TYPES
 
     def _set_unit(self):
-        """Set unit from the first ``units`` attribute found in the inheritance chain."""
-        for elem in self.inheritance:
-            if "units" in elem.attrib:
+        """
+        Set the unit from the first ``units`` attribute in the inheritance chain.
+
+        A unit declared by the field itself always applies. A unit declared by an
+        inherited concept applies only to a numeric field. An ``NX_CHAR`` field has
+        no unit if it matches a concept that declares one.
+        """
+        for position, elem in enumerate(self.inheritance):
+            if "units" not in elem.attrib:
+                continue
+            if position == 0 or self.dtype in _NUMERIC_NEXUS_TYPES:
                 self.unit = elem.attrib["units"]
                 return
 
