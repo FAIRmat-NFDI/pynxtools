@@ -30,7 +30,7 @@ GOOD_CONFIG = {
     "/ENTRY/specified_group/specified_field": "@link:/entry/nxodd_name/float_value",
 }
 
-KNOWN = "Known prefixes: @attrs, @data, @eln, @link."
+KNOWN = "Known prefixes: @attrs, @data, @eln, @formula, @link."
 
 
 @pytest.mark.parametrize(
@@ -61,6 +61,11 @@ KNOWN = "Known prefixes: @attrs, @data, @eln, @link."
             {"/ENTRY/program_name": "user@example.com"},
             [],
             id="at-sign-inside-a-text-is-not-a-prefix",
+        ),
+        pytest.param(
+            {"/ENTRY/program_name": "@formula:${@attrs:a} * 2"},
+            [],
+            id="formula-is-a-known-prefix",
         ),
         pytest.param(
             {"/ENTRY/program_name": "['@eln:a,b', '@attrs:c']"},
